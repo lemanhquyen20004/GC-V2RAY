@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/mv_bg"
+    android:fillViewport="true"
+    android:overScrollMode="ifContentScrolls">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:paddingHorizontal="24dp"
+        android:paddingVertical="28dp">
+
+        <ImageView
+            android:layout_width="132dp"
+            android:layout_height="132dp"
+            android:background="@drawable/bg_logo"
+            android:clipToOutline="true"
+            android:importantForAccessibility="no"
+            android:scaleType="centerCrop"
+            android:src="@drawable/logo_badge" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:accessibilityHeading="true"
+            android:gravity="center"
+            android:text="@string/app_name"
+            android:textColor="@color/mv_on_surface"
+            android:textSize="32sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:gravity="center"
+            android:text="@string/welcome_subtitle"
+            android:textColor="@color/mv_on_surface_variant"
+            android:textSize="16sp" />
+
+        <LinearLayout
+            android:id="@+id/card_root"
+            style="@style/WelcomeModeCard"
+            android:layout_marginTop="24dp">
+
+            <ImageView
+                style="@style/WelcomeModeIcon"
+                android:src="@drawable/ic_mode_root" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="14dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    style="@style/WelcomeModeTitle"
+                    android:text="@string/mode_root_title" />
+
+                <TextView
+                    style="@style/WelcomeModeDescription"
+                    android:text="@string/mode_root_description" />
+            </LinearLayout>
+
+            <ImageView
+                style="@style/WelcomeModeArrow"
+                android:src="@drawable/ic_mode_next" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/card_vpn"
+            style="@style/WelcomeModeCard"
+            android:layout_marginTop="12dp">
+
+            <ImageView
+                style="@style/WelcomeModeIcon"
+                android:src="@drawable/ic_mode_vpn" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="14dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    style="@style/WelcomeModeTitle"
+                    android:text="@string/mode_vpn_title" />
+
+                <TextView
+                    style="@style/WelcomeModeDescription"
+                    android:text="@string/mode_vpn_description" />
+            </LinearLayout>
+
+            <ImageView
+                style="@style/WelcomeModeArrow"
+                android:src="@drawable/ic_mode_next" />
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:gravity="center"
+            android:lineSpacingMultiplier="1.1"
+            android:text="@string/welcome_hint"
+            android:textColor="@color/mv_on_surface_variant"
+            android:textSize="13sp" />
+    </LinearLayout>
+</ScrollView>

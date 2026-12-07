@@ -1,6 +1,6 @@
 {
-  "version": "v0.0.2",
-  "versionCode": 2,
-  "zipUrl": "https://github.com/lemanhquyen20004/Q2RayRoot/releases/download/v0.0.2/Q2RayRoot-v0.0.2-arm64.zip",
-  "changelog": "https://github.com/lemanhquyen20004/Q2RayRoot/blob/main/CHANGELOG.md"
+  "version": "v0.0.6 & Xray-core@v26.9.30",
+  "versionCode": 174,
+  "zipUrl": "https://github.com/lemanhquyen20004/V2Ray-Magic/releases/download/v0.0.6/magic_v2ray-v0.0.6___Xray-core%40v26.9.30-universal.zip",
+  "changelog": "https://github.com/lemanhquyen20004/V2Ray-Magic/releases/tag/v0.0.6"
 }

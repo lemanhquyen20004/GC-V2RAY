@@ -1,0 +1,486 @@
+name: CI
+
+on:
+  push:
+    branches: [ "**" ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  shell:
+    name: Shell scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install shellcheck
+        run: sudo apt-get update && sudo apt-get install -y shellcheck dash
+
+      # Android runs these under busybox ash / mksh. Parsing them with dash
+      # catches bashisms that ash would tolerate on some devices and reject on
+      # others — the class of bug that only shows up on one user's ROM.
+      - name: POSIX parse check (dash)
+        run: |
+          cd module
+          for f in service.sh uninstall.sh customize.sh action.sh; do
+            echo "== $f"
+            dash -n "$f"
+          done
+
+      # The installer stub (stub/) is what the KernelSU Modules catalog ships.
+      - name: Stub scripts (dash + shellcheck)
+        run: |
+          dash -n stub/action.sh
+          shellcheck --shell=dash --severity=warning stub/action.sh
+          shellcheck --shell=bash --severity=warning stub/build-stub.sh
+
+      - name: shellcheck
+        run: |
+          cd module
+          shellcheck --shell=dash --severity=warning \
+            service.sh uninstall.sh action.sh
+          # customize.sh is sourced by the root manager, which predefines
+          # ui_print/abort/set_perm* and $MODPATH/$ZIPFILE/$ARCH.
+          shellcheck --shell=dash --severity=warning \
+            --exclude=SC2154 \
+            -e SC2148 customize.sh
+
+  native:
+    name: Native (xhuskydg_helper)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Host build of the exact sources the NDK build compiles: service/*.c with
+      # the C driver, applets with C++, linked together. Catches compile errors
+      # and C/C++ symbol clashes before the (slower) Android build job.
+      - name: Host compile + link
+        run: |
+          set -e
+          mkdir -p /tmp/o
+          for f in native/jni/service/*.c; do
+            gcc -std=gnu11 -D_GNU_SOURCE -Wall -Wextra -Wno-override-init \
+              -DMV_XTABLES_LOCK='"/system/etc/xtables.lock"' \
+              -c "$f" -o "/tmp/o/$(basename "${f%.c}").o"
+          done
+          for f in native/jni/*.cpp; do
+            g++ -std=c++17 -Wall -c "$f" -o "/tmp/o/$(basename "${f%.cpp}").o"
+          done
+          # the curl applet (native/curl) needs the NDK + BoringSSL; the host link uses a stub for run_curl
+          printf 'int run_curl(int a, char **v) { (void)a; (void)v; return 0; }\n' | gcc -x c -c - -o /tmp/o/curl_stub.o
+          g++ /tmp/o/*.o -o /tmp/xhuskydg_helper -lpthread
+          # no args / bad flag must print usage and not touch the system
+          /tmp/xhuskydg_helper service -x 2>&1 | grep -q 'usage: xhuskydg_helper service'
+
+      # iptables engine against a fake kernel (ASan + UBSan).
+      - name: iptables engine tests
+        run: sh native/tests/run_host_tests.sh
+
+  webui:
+    name: Web UI
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Syntax check
+        run: |
+          for f in app/src/main/assets/webroot/*.js; do
+            echo "== $f"
+            node --check "$f"
+          done
+
+      # Kept as a standalone file (rather than an inline `node -e '...'`) so
+      # the exact script CI runs can also be run locally: `node
+      # .github/scripts/check-i18n.js`. An earlier inline version had to dodge
+      # the outer single-quoted shell string by using `.` in place of a real
+      # quote character in its key-matching regex, which over-matched and
+      # produced false "missing key" failures.
+      - name: i18n completeness
+        run: node .github/scripts/check-i18n.js
+
+      # The root exec bridge runs whatever string these files build, so a
+      # regression that puts untrusted text back into a command is a root RCE.
+      # Fail the build if the unsafe patterns come back.
+      - name: Guard against shell injection regressions
+        run: |
+          set -e
+          fail=0
+          if grep -nE "execShell\(\`[^\`]*\\\$\{(xrayConfig|config_json|newUri|rawUri|url|category|escapedUrl)\}" app/src/main/assets/webroot/*.js; then
+            echo "::error::untrusted value interpolated into a shell command"
+            fail=1
+          fi
+          if grep -nE "^\s*execShell\(\`echo '" app/src/main/assets/webroot/*.js; then
+            echo "::error::use writeFileB64() instead of echo '...' > file"
+            fail=1
+          fi
+          # Match calls/definitions, not prose that mentions the old helper.
+          if grep -nE "escapeAttr[[:space:]]*\(" app/src/main/assets/webroot/*.js | grep -vE ":[[:space:]]*(//|\*)"; then
+            echo "::error::escapeAttr was removed; do not build event handlers as strings"
+            fail=1
+          fi
+          # The WebUI makes its HTTP requests through ksu.httpRequest / ksu.httpDownload (HttpBridge.java);
+          # a curl command must not come back. The only mention allowed is the about-page credit.
+          if grep -nE "curl" app/src/main/assets/webroot/*.js | grep -v "curl-android"; then
+            echo "::error::curl reintroduced in the WebUI, use httpRequest()"
+            fail=1
+          fi
+          if grep -nE "allowInsecureTls:[[:space:]]*true" app/src/main/assets/webroot/*.js; then
+            echo "::error::unconditional allowInsecureTls, it must follow the per-subscription opt-out"
+            fail=1
+          fi
+          exit $fail
+
+  python-tests:
+    name: Python tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      # These build the proxy_control applet from native/ and run it against a fake
+      # service FIFO, so nothing touches iptables or a device.
+      - name: Run unit tests
+        run: python3 -m unittest discover -s .github/tests -v
+
+  manifest:
+    name: Packaging
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # customize.sh is the complete file manifest (SKIPUNZIP=1). Anything it
+      # forgets is simply absent at runtime — this is exactly how uninstall.sh
+      # went missing and left user credentials on disk after removal.
+      - name: Every extracted path exists in the repo
+        run: |
+          set -e
+          cd module
+          fail=0
+          for f in $(grep -oE '"[a-zA-Z0-9_./*-]+"' customize.sh \
+                     | tr -d '"' | grep -E '^(bin|[a-z_]+\.sh|module\.prop)' \
+                     | sed 's|/\*$||' | sort -u); do
+            if [ ! -e "$f" ]; then echo "::error::customize.sh extracts '$f' which is not in the repo"; fail=1; fi
+          done
+          exit $fail
+
+      - name: Required files are in the manifest
+        run: |
+          set -e
+          cd module
+          fail=0
+          for f in service.sh uninstall.sh action.sh module.prop; do
+            grep -q "\"$f\"" customize.sh || { echo "::error::$f is never extracted by customize.sh"; fail=1; }
+          done
+          exit $fail
+
+      - name: updateJson must be https
+        run: |
+          grep -q '^updateJson=https://' module/module.prop \
+            || { echo "::error::updateJson must use https"; exit 1; }
+
+  build:
+    name: Build & Upload APKs
+    runs-on: ubuntu-latest
+    needs: [shell, native, webui, python-tests, manifest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      # build.sh needs bash, curl (busybox download) and unzip (verifying the APKs).
+      # All ship on ubuntu-latest; installed explicitly so a runner image
+      # change can't silently break the build.
+      - name: Install build dependencies
+        run: sudo apt-get update && sudo apt-get install -y unzip curl bash
+
+      # build.sh compiles native/ with the Android NDK. GitHub's ubuntu image
+      # ships one and exports ANDROID_NDK_HOME; fail early if that ever changes.
+      - name: Check Android NDK
+        run: |
+          ndk="${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-}}"
+          [ -d "$ndk/toolchains/llvm/prebuilt" ] || { echo "::error::Android NDK not found on runner"; exit 1; }
+          echo "NDK: $ndk"
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+
+      # Prerelease builds get "x-alpha-build-<8-char commit hash>" so the APK
+      # filename and the module.prop shipped inside it identify the exact
+      # commit. Stable builds keep module.prop's version untouched.
+      - name: Stamp prerelease version (alpha only)
+        if: github.ref == 'refs/heads/alpha'
+        run: |
+          set -e
+          sed -i "s|^version=.*|version=x-alpha-build-${GITHUB_SHA::8}|" module/module.prop
+          sed -i "s|^updateJson=.*|updateJson=https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/refs/heads/alpha-build/update.json|" module/module.prop
+          grep '^version=' module/module.prop
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # xray is built from core/xray-core; Go version comes from its go.mod.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: core/xray-core/go.mod
+          cache-dependency-path: core/xray-core/go.sum
+
+      # setup-gradle caches ~/.gradle (dependencies, wrapper, build cache).
+      # By default only the default branch writes the cache; main and alpha
+      # both write it here, PRs and other branches only read it.
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+          cache-read-only: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/alpha' }}
+
+      # build.sh skips the xray and helper builds when the binaries in
+      # module/bin/<arch>/ match their .version stamps, so restoring those files is
+      # all that is needed. The key hashes the sources they are built from.
+      - name: Cache xray + helper binaries
+        uses: actions/cache@v4
+        with:
+          path: |
+            module/bin/*/xray
+            module/bin/*/xray.version
+            module/bin/*/xhuskydg_helper
+            module/bin/*/xhuskydg_helper.version
+          key: bins-xray-${{ hashFiles('core/xray-core/**') }}-helper-${{ hashFiles('native/**') }}
+
+      # Secret MV2R_KEYSTORE_ENV = the whole content of MV2R_KEYSTORE.env
+      # (MV_KEYSTORE_BASE64, MV_KEYSTORE_PASSWORD, MV_KEY_ALIAS, MV_KEY_PASSWORD);
+      # build.sh reads it and decodes the keystore itself. Falls back to the
+      # old separate secrets when MV2R_KEYSTORE_ENV is not set.
+      - name: Prepare keystore config
+        env:
+          MV2R_KEYSTORE_ENV: ${{ secrets.MV2R_KEYSTORE_ENV }}
+          MV_KEYSTORE_BASE64: ${{ secrets.MV_KEYSTORE_BASE64 }}
+        run: |
+          set -e
+          if [ -n "$MV2R_KEYSTORE_ENV" ]; then
+            printf '%s\n' "$MV2R_KEYSTORE_ENV" > MV2R_KEYSTORE.env
+            chmod 600 MV2R_KEYSTORE.env
+          elif [ -n "$MV_KEYSTORE_BASE64" ]; then
+            echo "$MV_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "MV_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          else
+            echo "::error::neither secret MV2R_KEYSTORE_ENV nor MV_KEYSTORE_BASE64 is set"
+            exit 1
+          fi
+
+      # APKs only (build.sh checks each one doubles as a flashable module zip).
+      - name: Run release packager
+        env:
+          MV_KEYSTORE_PASSWORD: ${{ secrets.MV_KEYSTORE_PASSWORD }}
+          MV_KEY_ALIAS: ${{ secrets.MV_KEY_ALIAS }}
+          MV_KEY_PASSWORD: ${{ secrets.MV_KEY_PASSWORD }}
+        run: |
+          chmod +x build.sh
+          ./build.sh
+
+      - name: Remove keystore
+        if: always()
+        run: rm -f MV2R_KEYSTORE.env "$RUNNER_TEMP/release.jks"
+
+      - name: Upload arm64-v8a artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: magic_v2ray-arm64-v8a
+          path: dist/*-arm64-v8a.apk
+          if-no-files-found: error
+
+      - name: Upload x86_64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: magic_v2ray-x86_64
+          path: dist/*-x86_64.apk
+          if-no-files-found: error
+
+      - name: Upload armeabi-v7a artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: magic_v2ray-armeabi-v7a
+          path: dist/*-armeabi-v7a.apk
+          if-no-files-found: error
+
+      - name: Upload x86 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: magic_v2ray-x86
+          path: dist/*-x86.apk
+          if-no-files-found: error
+
+      - name: Upload universal artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: magic_v2ray-universal
+          path: dist/*-universal.apk
+          if-no-files-found: error
+
+  release:
+      name: Publish Release
+      runs-on: ubuntu-latest
+      needs: [build]
+      if: |
+        github.ref == 'refs/heads/main' &&
+        contains(github.event.head_commit.message, '[release]')
+      permissions:
+        contents: write
+      steps:
+        - uses: actions/checkout@v4
+
+        - name: Download all APKs
+          uses: actions/download-artifact@v4
+          with:
+            path: dist
+            pattern: magic_v2ray-*
+            merge-multiple: true
+
+        - name: Derive tag and release name from module.prop
+          id: ver
+          run: |
+            set -e
+            version_line=$(grep -E '^version=' module/module.prop | cut -d= -f2-)
+            # "v2.2-alpha" -> tag "v2.2-alpha"
+            tag=$(echo "$version_line" | sed -E 's/^([^ ]+).*/\1/')
+            if [ -z "$tag" ]; then
+              echo "::error::could not parse tag from module.prop version= line"
+              exit 1
+            fi
+            echo "tag=$tag" >> "$GITHUB_OUTPUT"
+            echo "release_name=$version_line" >> "$GITHUB_OUTPUT"
+
+        # modules.kernelsu.org lists exactly ONE .zip per release: a tiny installer
+        # stub (module.prop + action.sh) that downloads the APK built above. Its
+        # action.sh pins the SHA-256 of these exact APKs. No other .zip may be
+        # attached to the release.
+        - name: Build installer stub
+          id: stub
+          run: bash stub/build-stub.sh dist
+
+        # Same validator the catalog uses, before anything is published (a
+        # published immutable release burns its versionCode). Needs module.yaml.
+        - name: Precheck stub with KernelSU Modules validator
+          uses: KernelSU-Modules/tools/actions/module-release@424471eacf6c0bd00e8e3708980f6b1882b5bf33
+          with:
+            zip: ${{ steps.stub.outputs.zip }}
+            dry-run: true
+            tag: ${{ steps.ver.outputs.tag }}
+            asset-pattern: "magic_v2ray-*.zip"
+
+        # Created as a DRAFT with every asset attached, then published below:
+        # an immutable release locks its assets the moment it is published, so
+        # uploading after publishing does not work.
+        - name: Create GitHub Release (draft)
+          uses: softprops/action-gh-release@v2
+          with:
+            tag_name: ${{ steps.ver.outputs.tag }}
+            name: ${{ steps.ver.outputs.release_name }}
+            target_commitish: ${{ github.sha }}
+            body_path: CHANGELOG.md
+            draft: true
+            fail_on_unmatched_files: true
+            files: |
+              dist/*.apk
+              dist/*-stub.zip
+
+        - name: Publish release
+          env:
+            GH_TOKEN: ${{ github.token }}
+          run: gh release edit "${{ steps.ver.outputs.tag }}" --draft=false
+
+  # Alpha builds are no longer GitHub releases: every push to `alpha` force-pushes
+  # one fresh orphan commit to the `alpha-build` branch holding the three APKs with
+  # fixed names, update.json and changelog.md. The app and module.prop read them via
+  # https://raw.githubusercontent.com/<repo>/refs/heads/alpha-build/<file>.
+  # An orphan commit each time keeps the repository from growing with old APKs.
+  release_alpha:
+      name: Publish Alpha Build (alpha-build branch)
+      runs-on: ubuntu-latest
+      needs: [build]
+      if: github.ref == 'refs/heads/alpha'
+      permissions:
+        contents: write
+      # One writer at a time: the branch is force-pushed.
+      concurrency:
+        group: alpha-build
+        cancel-in-progress: false
+      steps:
+        - uses: actions/checkout@v4
+          with:
+            # Full history (all branches) needed for `git log main...alpha`
+            # below - a shallow clone wouldn't contain main's commits.
+            fetch-depth: 0
+
+        - name: Download all APKs
+          uses: actions/download-artifact@v4
+          with:
+            path: dist
+            pattern: magic_v2ray-*
+            merge-multiple: true
+
+        # build.sh names APKs <id>-<version>-<abi>.apk; the alpha channel uses
+        # fixed names so the URLs in update.json never change.
+        - name: Rename APKs to fixed alpha names
+          run: |
+            set -e
+            for abi in universal arm64-v8a armeabi-v7a x86_64 x86; do
+              src=$(ls dist/*-"$abi".apk 2>/dev/null | head -n1 || true)
+              [ -n "$src" ] || { echo "::error::no $abi APK in dist/"; exit 1; }
+              mv -f "$src" "dist/magic_v2ray-alpha-$abi.apk"
+            done
+            ls -la dist
+
+        - name: Build release notes from main..alpha
+          run: |
+            set -e
+            git fetch origin main --quiet
+            commits=$(git log --pretty=format:'- %s (%h)' "origin/main..${GITHUB_SHA}")
+            if [ -z "$commits" ]; then
+              notes="This version is same as release one!"
+            else
+              notes=$(printf 'Changes on `alpha` since it diverged from `main`:\n\n%s' "$commits")
+            fi
+            printf '%s\n' "$notes" > dist/changelog.md
+
+        # Same versionCode can span many alpha builds, so the app also compares
+        # "version" (x-alpha-build-<sha8>).
+        - name: Generate update.json
+          run: |
+            set -e
+            ver="x-alpha-build-${GITHUB_SHA::8}"
+            code=$(grep -E '^versionCode=' module/module.prop | cut -d= -f2- | tr -d '[:space:]')
+            [ -n "$code" ] || { echo "::error::versionCode missing in module.prop"; exit 1; }
+            base="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/refs/heads/alpha-build"
+            jq -n \
+              --arg version "$ver" --argjson code "$code" \
+              --arg zip "$base/magic_v2ray-alpha-universal.apk" \
+              --arg a64 "$base/magic_v2ray-alpha-arm64-v8a.apk" \
+              --arg x64 "$base/magic_v2ray-alpha-x86_64.apk" \
+              --arg a32 "$base/magic_v2ray-alpha-armeabi-v7a.apk" \
+              --arg x32 "$base/magic_v2ray-alpha-x86.apk" \
+              --arg cl "$base/changelog.md" \
+              '{version:$version, versionCode:$code, zipUrl:$zip,
+                arch:{"arm64-v8a":$a64, "armeabi-v7a":$a32, "x86_64":$x64, "x86":$x32}, changelog:$cl}' > dist/update.json
+            cat dist/update.json
+
+        - name: Push to alpha-build branch
+          env:
+            GH_TOKEN: ${{ github.token }}
+          run: |
+            set -e
+            pub="$RUNNER_TEMP/alpha-build"
+            rm -rf "$pub" && mkdir -p "$pub"
+            cp dist/magic_v2ray-alpha-*.apk dist/update.json dist/changelog.md "$pub/"
+            # APKs are binary: never let git touch line endings.
+            printf '* -text\n' > "$pub/.gitattributes"
+            cd "$pub"
+            git init -q -b alpha-build
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -A
+            git commit -q -m "alpha build ${GITHUB_SHA::8}"
+            git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/alpha-build
