@@ -2,6 +2,7 @@ package com.gacon.gcv2ray;
 
 import android.app.PendingIntent;
 import android.content.Intent;
+import android.graphics.drawable.Icon;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -106,6 +107,7 @@ public class CoreTileService extends TileService {
     private void show(State s, String subtitle) {
         Tile t = getQsTile();
         if (t == null) return;
+        t.setIcon(Icon.createWithResource(this, R.drawable.ic_quick_settings));
         t.setLabel(getString(R.string.tile_label));
         int res;
         switch (s) {
