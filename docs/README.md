@@ -6,8 +6,8 @@
 
 GC V2Ray v1.2 includes the new app icon and the redesigned Root and VPN mode chooser. It uses the same test signing key as v1.1 for in-place updates.
 
-- [Download ARM64 APK](https://raw.githubusercontent.com/lemanhquyen20004/V2Ray-Magic/fedc9a54c7aa471164bc34926e31cf39da871d47/GC-V2Ray-v1.2-arm64-v8a.apk)
-- [Download universal APK](https://raw.githubusercontent.com/lemanhquyen20004/V2Ray-Magic/fedc9a54c7aa471164bc34926e31cf39da871d47/GC-V2Ray-v1.2-universal.apk)
+- [Download ARM64 APK](https://raw.githubusercontent.com/lemanhquyen20004/GC-V2RAY/3dc2b95347b8cc6e2fa2b732da195a83ca61ae50/GC-V2Ray-v1.2-arm64-v8a.apk)
+- [Download universal APK](https://raw.githubusercontent.com/lemanhquyen20004/GC-V2RAY/3dc2b95347b8cc6e2fa2b732da195a83ca61ae50/GC-V2Ray-v1.2-universal.apk)
 
 [GC V2Ray v1.1](https://github.com/lemanhquyen20004/V2Ray-Magic/releases/tag/gc-v2ray-v1.1) · [GC V2Ray v1 Neon Lime downloads](https://github.com/lemanhquyen20004/V2Ray-Magic/tree/gc-v2ray-v1-neon-lime-apk) · [Earlier V2Ray-Magic releases](https://github.com/lemanhquyen20004/V2Ray-Magic/releases) · [Copyright and attribution](../COPYRIGHT.md)
 
