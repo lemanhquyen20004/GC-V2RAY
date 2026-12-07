@@ -2,14 +2,14 @@
 
 [English](./README.md) | [Tiếng Việt](./vi/README.md) | [Русский](./ru/README.md) | [简体中文](./zh-CN/README.md) | [繁體中文（台灣）](./zh-TW/README.md) | [繁體中文（香港）](./zh-HK/README.md)
 
-## Download GC V2Ray v1.2
+## Download GC V2Ray v1.3
 
-GC V2Ray v1.2 includes the new app icon and the redesigned Root and VPN mode chooser. It uses the same test signing key as v1.1 for in-place updates.
+GC V2Ray v1.3 adds the GC artwork to the Android Quick Settings tile. It uses the same test signing key as v1.2 for in-place updates.
 
-- [Download ARM64 APK](https://raw.githubusercontent.com/lemanhquyen20004/GC-V2RAY/3dc2b95347b8cc6e2fa2b732da195a83ca61ae50/GC-V2Ray-v1.2-arm64-v8a.apk)
-- [Download universal APK](https://raw.githubusercontent.com/lemanhquyen20004/GC-V2RAY/3dc2b95347b8cc6e2fa2b732da195a83ca61ae50/GC-V2Ray-v1.2-universal.apk)
+- [Download ARM64 APK](https://github.com/lemanhquyen20004/GC-V2RAY/releases/download/gc-v2ray-v1.3/GC-V2Ray-v1.3-arm64-v8a.apk)
+- [Download universal APK](https://github.com/lemanhquyen20004/GC-V2RAY/releases/download/gc-v2ray-v1.3/GC-V2Ray-v1.3-universal.apk)
 
-[GC V2Ray v1.1](https://github.com/lemanhquyen20004/V2Ray-Magic/releases/tag/gc-v2ray-v1.1) · [GC V2Ray v1 Neon Lime downloads](https://github.com/lemanhquyen20004/V2Ray-Magic/tree/gc-v2ray-v1-neon-lime-apk) · [Earlier V2Ray-Magic releases](https://github.com/lemanhquyen20004/V2Ray-Magic/releases) · [Copyright and attribution](../COPYRIGHT.md)
+[GC V2Ray v1.2](https://github.com/lemanhquyen20004/GC-V2RAY/releases/tag/gc-v2ray-v1.2) · [GC V2Ray v1.1](https://github.com/lemanhquyen20004/V2Ray-Magic/releases/tag/gc-v2ray-v1.1) · [GC V2Ray v1 Neon Lime downloads](https://github.com/lemanhquyen20004/V2Ray-Magic/tree/gc-v2ray-v1-neon-lime-apk) · [Earlier V2Ray-Magic releases](https://github.com/lemanhquyen20004/V2Ray-Magic/releases) · [Copyright and attribution](../COPYRIGHT.md)
 
 ![screenshot_1](images/screenshot_1.jpg) 
 
@@ -62,7 +62,7 @@ Starting with **v2.0**, devices without root access can run GC V2Ray seamlessly 
 GC V2Ray is distributed as a standalone Android application (`.apk`), which also doubles as a flashable root module zip.
 
 > [!IMPORTANT]
-> Download this build from the [GC V2Ray v1.2 APK links above](#download-gc-v2ray-v12).
+> Download this build from the [GC V2Ray v1.3 APK links above](#download-gc-v2ray-v13).
 
 ### Non-Root Users
 1. Download and install the ARM64 or universal APK for your device.
