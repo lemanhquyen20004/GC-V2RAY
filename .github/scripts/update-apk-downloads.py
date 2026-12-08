@@ -9,7 +9,6 @@ from urllib.parse import quote
 
 ABIS = {"arm64-v8a": "ARM64", "universal": "Universal"}
 RELEASE_TAG = re.compile(r"(?:gc-v2ray-)?(v\d+\.\d+(?:\.\d+)?(?:[-+][A-Za-z0-9.-]+)?)")
-TEST_BRANCH = re.compile(r"gc-v2ray-(v\d+\.\d+(?:\.\d+)?)-test-apk")
 START = "<!-- latest-apk:start -->"
 END = "<!-- latest-apk:end -->"
 
@@ -19,7 +18,6 @@ class Download:
     version: str
     page: str
     links: dict[str, str]
-    source: str
 
 
 def version_number(label):
@@ -27,19 +25,15 @@ def version_number(label):
     return tuple(int(number or 0) for number in numbers.groups())
 
 
-def github(path, *, pages=False):
-    args = ["gh", "api", path]
-    if pages:
-        args += ["--paginate", "--jq", ".[]"]
-        return [json.loads(line) for line in subprocess.check_output(args, text=True).splitlines() if line]
-    return json.loads(subprocess.check_output(args, text=True))
+def github_releases(repo):
+    args = ["gh", "api", f"repos/{repo}/releases?per_page=100", "--paginate", "--jq", ".[]"]
+    return [json.loads(line) for line in subprocess.check_output(args, text=True).splitlines() if line]
 
 
 def latest_download(repo):
-    public_releases = github(f"repos/{repo}/releases?per_page=100", pages=True)
     best_release = None
     best_rank = None
-    for release in public_releases:
+    for release in github_releases(repo):
         tag = RELEASE_TAG.fullmatch(release["tag_name"])
         if not tag or release["draft"]:
             continue
@@ -58,26 +52,7 @@ def latest_download(repo):
         rank = (version_number(tag[1]), not release["prerelease"], release["published_at"] or "")
         if best_rank is None or rank > best_rank:
             best_rank = rank
-            best_release = Download(tag[1], release["html_url"], links, "GitHub Releases")
-
-    builds = github(f"repos/{repo}/branches?per_page=100", pages=True)
-    test_builds = [
-        (tag[1], branch) for branch in builds if (tag := TEST_BRANCH.fullmatch(branch["name"]))
-    ]
-    for version, branch in sorted(test_builds, key=lambda build: version_number(build[0]), reverse=True):
-        if best_release and version_number(version) <= version_number(best_release.version):
-            break
-        sha = branch["commit"]["sha"]
-        files = github(f"repos/{repo}/git/trees/{sha}")["tree"]
-        entries = {entry["path"] for entry in files if entry["type"] == "blob" and entry["size"] > 0}
-        links = {}
-        for abi in ABIS:
-            name = f"GC-V2Ray-{version}-{abi}.apk"
-            if name in entries:
-                links[abi] = f"https://raw.githubusercontent.com/{repo}/{sha}/{name}"
-        if links:
-            page = f"https://github.com/{repo}/tree/{branch['name']}"
-            return Download(version, page, links, "nhánh tải thử")
+            best_release = Download(tag[1], release["html_url"], links)
     return best_release
 
 
@@ -89,7 +64,7 @@ def download_section(repo, download):
         f"[**Tải APK {label}**]({download.links[abi]})" for abi, label in ABIS.items() if abi in download.links
     )
     return (
-        f"**Bản APK mới nhất · {download.version}** từ {download.source}.\n\n"
+        f"**Bản mới nhất trên GitHub Releases · {download.version}**\n\n"
         f"{links}\n\n"
         f"[Xem bản này]({download.page}) · [Các bản phát hành]({releases})"
     )

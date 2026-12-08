@@ -9,7 +9,7 @@ on:
       - .github/scripts/update-apk-downloads.py
       - .github/workflows/update-apk-downloads.yml
   workflow_dispatch:
-  # Releases created by GITHUB_TOKEN and APKs on test branches may skip release events.
+  # Releases created by GITHUB_TOKEN may skip release events.
   schedule:
     - cron: '17 * * * *'
 
