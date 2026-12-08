@@ -17,7 +17,10 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
 import android.text.style.StyleSpan;
+import android.view.View;
+import android.widget.RemoteViews;
 
 import java.text.NumberFormat;
 import java.util.Map;
@@ -139,7 +142,7 @@ final class ProxyNotifier {
         }
 
         String summary = connection;
-        SpannableStringBuilder expanded = new SpannableStringBuilder();
+        String quota = "";
         if (!external && Boolean.valueOf(RunMode.isNonRoot(c)).equals(snapshot.get(K_SUB_MODE))
                 && snapshot.get(K_SUB_USED) instanceof Long used && used >= 0) {
             NumberFormat formatter = NumberFormat.getNumberInstance(c.getResources().getConfiguration().getLocales().get(0));
@@ -150,19 +153,32 @@ final class ProxyNotifier {
                     ? c.getString(R.string.notif_gb_ratio, usedGb, formatGb(formatter, total))
                     : usedSize;
             summary = c.getString(R.string.notif_sub_used, usedSize);
-            expanded.append(c.getString(R.string.notif_sub_quota, detail),
-                    new StyleSpan(Typeface.BOLD), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            quota = c.getString(R.string.notif_sub_quota, detail);
+        }
+
+        int accent = c.getColor(R.color.mv_notif_accent);
+        int speedColor = c.getColor(R.color.mv_notif_speed);
+        SpannableStringBuilder compact = new SpannableStringBuilder();
+        SpannableStringBuilder expanded = new SpannableStringBuilder();
+        boolean showTraffic = Boolean.TRUE.equals(snapshot.get(K_TRAFFIC)) && TrafficMeter.running();
+        String speed = showTraffic ? TrafficMeter.line() : "";
+        if (!speed.isEmpty()) {
+            appendHighlight(compact, speed, speedColor);
+            compact.append(" · ");
+            appendHighlight(expanded, c.getString(R.string.notif_speed, speed), speedColor);
+            expanded.append('\n');
+        }
+        if (quota.isEmpty()) {
+            compact.append(summary);
+        } else {
+            appendHighlight(compact, summary, accent);
+            appendHighlight(expanded, quota, accent);
             expanded.append('\n');
         }
         expanded.append(connection);
         String paused = c.getString(R.string.vpn_notif_paused);
         if (standby && !connection.equals(paused)) expanded.append('\n').append(paused);
-
-        boolean showTraffic = Boolean.TRUE.equals(snapshot.get(K_TRAFFIC)) && TrafficMeter.running();
-        String speed = showTraffic ? TrafficMeter.line() : "";
         if (!speed.isEmpty()) {
-            summary = speed + " · " + summary;
-            expanded.insert(0, c.getString(R.string.notif_speed, speed) + "\n");
             String totals = TrafficMeter.totals();
             if (!totals.isEmpty()) expanded.append('\n').append(c.getString(R.string.notif_session, totals));
         }
@@ -178,10 +194,14 @@ final class ProxyNotifier {
                 : new Notification.Builder(c);
         final String title = external ? c.getString(R.string.ext_notif_title, ext)
                 : c.getString(standby ? R.string.notif_title_paused : R.string.notif_title_on);
+        CharSequence fallback = new SpannableStringBuilder(compact).append('\n')
+                .append(c.getText(R.string.notif_copyright));
         return nb.setContentTitle(title)
-                .setContentText(summary)
-                .setStyle(new Notification.BigTextStyle().bigText(expanded))
-                .setColor(c.getColor(R.color.mv_primary))
+                .setContentText(fallback)
+                .setCustomContentView(notificationView(c, title, compact, false))
+                .setCustomBigContentView(notificationView(c, title, expanded, true))
+                .setStyle(new Notification.DecoratedCustomViewStyle())
+                .setColor(accent)
                 .setSmallIcon(R.drawable.ic_tile)
                 .setContentIntent(open)
                 .addAction(new Notification.Action.Builder(
@@ -192,6 +212,26 @@ final class ProxyNotifier {
                 .setOnlyAlertOnce(true)
                 .setOngoing(true)
                 .build();
+    }
+
+    private static void appendHighlight(SpannableStringBuilder line, String text, int color) {
+        int start = line.length();
+        line.append(text, new ForegroundColorSpan(color), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        line.setSpan(new StyleSpan(Typeface.BOLD), start, line.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+    }
+
+    private static RemoteViews notificationView(Context c, String title, CharSequence text, boolean expanded) {
+        RemoteViews view = new RemoteViews(c.getPackageName(), R.layout.notification_proxy);
+        view.setTextViewText(R.id.proxy_notif_title, title);
+        view.setTextColor(R.id.proxy_notif_title, c.getColor(R.color.mv_notif_accent));
+        if (expanded) {
+            view.setViewVisibility(R.id.proxy_notif_summary, View.GONE);
+            view.setViewVisibility(R.id.proxy_notif_details, View.VISIBLE);
+            view.setTextViewText(R.id.proxy_notif_details, text);
+        } else {
+            view.setTextViewText(R.id.proxy_notif_summary, text);
+        }
+        return view;
     }
 
     private static String formatGb(NumberFormat formatter, long bytes) {

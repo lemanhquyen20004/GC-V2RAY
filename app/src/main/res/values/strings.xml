@@ -33,6 +33,7 @@
     <string name="notif_sub_quota">Subscription used · %1$s</string>
     <string name="notif_speed">Speed · %1$s</string>
     <string name="notif_session">This session · %1$s</string>
+    <string name="notif_copyright" translatable="false">© Lê Mạnh Quyền ( GaCon )</string>
     <string name="notif_gb" translatable="false">%1$s GB</string>
     <string name="notif_gb_ratio" translatable="false">%1$s / %2$s GB</string>
     <string name="notif_stop">Turn off proxy</string>

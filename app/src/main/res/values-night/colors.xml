@@ -19,4 +19,7 @@
     <color name="mv_ripple">#3378DC77</color>
     <color name="mv_ripple_on_primary">#3300390A</color>
     <color name="mv_card_stroke">#33C2C9BD</color>
+    <color name="mv_notif_accent">#C9FA48</color>
+    <color name="mv_notif_speed">#84DDEF</color>
+    <color name="mv_notif_credit">#F3D582</color>
 </resources>
