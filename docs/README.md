@@ -1,5 +1,7 @@
 # GC V2Ray
 
+[Project home and APK downloads](../README.md)
+
 [English](./README.md) | [Tiếng Việt](./vi/README.md) | [Русский](./ru/README.md) | [简体中文](./zh-CN/README.md) | [繁體中文（台灣）](./zh-TW/README.md) | [繁體中文（香港）](./zh-HK/README.md)
 
 ## Download GC V2Ray v1.3
