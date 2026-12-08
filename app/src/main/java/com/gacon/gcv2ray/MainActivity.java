@@ -199,7 +199,9 @@ public class MainActivity extends Activity {
         final MainActivity a = current;
         if (a == null) return;
         a.runOnUiThread(() -> {
-            if (a.web != null) a.web.evaluateJavascript("window.onUpdateInfo&&window.onUpdateInfo()", null);
+            if (a == current && resumed && a.web != null) {
+                a.web.evaluateJavascript("window.onUpdateInfo&&window.onUpdateInfo()", null);
+            }
         });
     }
 
@@ -235,7 +237,6 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         ExternalHeadless.releaseForUi();        // the hidden WebUI (external API without a screen) steps aside
         ExternalSession.sweepStale(this);       // leftover of a session that did not survive a reboot / crash
-        UpdateChecker.maybeAutoCheck(this);     // background, at most every 12 h; no-op when switched off
         ApkInstaller.cleanupAsync(this);        // drops a downloaded update that is already installed
         current = this;
         // not on recreate() / process-death restore: the same intent must not ask again
@@ -767,12 +768,19 @@ public class MainActivity extends Activity {
     // --------------------------------------------------------------- lifecycle
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        UpdateChecker.maybeAutoCheck(this);
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         resumed = true;
         ApkInstaller.resumeAfterPermission(this);   // back from "install unknown apps": continue the update
         ExternalSession.clearPendingNotification(this);
         UpdateChecker.clearNotification(this);
+        updateChanged();
         // Back from the provider mini browser with a sync request: let the WebUI import it.
         if (pendingProviderConnect != null && web != null) {
             web.post(() -> web.evaluateJavascript("window.checkProviderConnect&&window.checkProviderConnect()", null));

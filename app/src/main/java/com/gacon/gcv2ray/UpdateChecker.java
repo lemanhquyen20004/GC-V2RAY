@@ -44,8 +44,8 @@ import java.util.concurrent.TimeUnit;
  * No cache: every request carries a changing {@code nocache=<time>} parameter plus no-cache headers, so a fresh
  * update.json is read each time (see {@link #noCacheUrl}).
  *
- * Auto check: on app start (at most once per {@link #MIN_INTERVAL_MS}) and by a daily {@link JobScheduler}
- * job ({@link UpdateJobService}) so a new version is announced even when the app is not opened.
+ * Auto check: when the app comes to the foreground, and by a daily {@link JobScheduler} job
+ * ({@link UpdateJobService}) while it is in the background.
  */
 final class UpdateChecker {
 
@@ -75,8 +75,6 @@ final class UpdateChecker {
 
     /** Auto check is on until the user turns it off in App settings. */
     private static final boolean DEFAULT_AUTO = true;
-    /** The start-up check is skipped when the last one is newer than this. */
-    private static final long MIN_INTERVAL_MS = TimeUnit.HOURS.toMillis(12);
     private static final long JOB_PERIOD_MS = TimeUnit.HOURS.toMillis(24);
     private static final int JOB_ID = 0x4d56;           // "MV"
     private static final int CONNECT_TIMEOUT_MS = 10_000;
@@ -91,7 +89,6 @@ final class UpdateChecker {
 
     private static final String PREFS = "update_prefs";
     private static final String K_AUTO = "auto";
-    private static final String K_LAST_CHECK = "last_check";
     private static final String K_LAST_RESULT = "last_result";
     private static final String K_NOTIFIED = "notified_code";
     private static final String K_NOTIFIED_VER = "notified_version";
@@ -122,7 +119,7 @@ final class UpdateChecker {
 
     static void setAutoEnabled(Context c, boolean on) {
         sp(c).edit().putBoolean(K_AUTO, on).apply();
-        syncJob(c);
+        maybeAutoCheck(c);
     }
 
     // ------------------------------------------------------------------ installed version
@@ -189,7 +186,6 @@ final class UpdateChecker {
             res.put("checkedAt", System.currentTimeMillis());
             res.put("current", cur);
             resultPrefs(c, cur).edit()
-                    .putLong(K_LAST_CHECK, System.currentTimeMillis())
                     .putString(K_LAST_RESULT, res.toString())
                     .apply();
         } catch (Exception e) {
@@ -355,15 +351,11 @@ final class UpdateChecker {
 
     // ------------------------------------------------------------------ auto check
 
-    /** App start: checks in the background when auto check is on and the last check is old enough. */
+    /** Start a fresh check when the app comes to the foreground and auto checks are enabled. */
     static void maybeAutoCheck(Context c) {
         final Context app = c.getApplicationContext() != null ? c.getApplicationContext() : c;
         syncJob(app);
-        if (!autoEnabled(app)) return;
-        long last = resultPrefs(app, current(app)).getLong(K_LAST_CHECK, 0);
-        long now = System.currentTimeMillis();
-        if (last <= now && now - last < MIN_INTERVAL_MS) return;
-        runAuto(app, null);
+        if (autoEnabled(app)) runAuto(app, null);
     }
 
     /** Runs one automatic check on a worker thread (one at a time) and notifies when there is news. */
@@ -378,8 +370,10 @@ final class UpdateChecker {
         Thread t = new Thread(() -> {
             try {
                 JSONObject r = check(app);
-                if (r.optBoolean("ok") && r.optBoolean("available")) notifyAvailable(app, r);
-                MainActivity.updateChanged();
+                if (autoEnabled(app)) {
+                    if (r.optBoolean("ok") && r.optBoolean("available")) notifyAvailable(app, r);
+                    MainActivity.updateChanged();
+                }
             } finally {
                 synchronized (LOCK) {
                     autoRunning = false;

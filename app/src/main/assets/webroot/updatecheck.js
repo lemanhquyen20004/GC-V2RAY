@@ -100,7 +100,7 @@
     var shownFor = null;     // versionCode the popup was already shown for in this page session
     function maybeShowModal() {
         var upd = newer();
-        if (!upd || tok(upd) === stored(DISMISS_KEY)) return;
+        if (document.hidden || !upd || tok(upd) === stored(DISMISS_KEY)) return;
         if (shownFor === tok(upd)) return;
         shownFor = tok(upd);
         showModal(upd);
@@ -292,7 +292,7 @@
 
         // back from the background: a daily job may have refreshed the result meanwhile
         document.addEventListener('visibilitychange', function () {
-            if (!document.hidden) { loadInfo(); render(); }
+            if (!document.hidden) window.onUpdateInfo();
         });
     }
 })();
