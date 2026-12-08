@@ -49,6 +49,24 @@ Chế độ Root có đường định tuyến dự phòng khi ROM thiếu API c
 
 Chế độ VPN có thể chia sẻ proxy qua Shizuku hoặc gỡ lỗi không dây trên Android 11 trở lên. Android 11–12 cần mô-đun chia sẻ mạng tương thích. Proxy cần chạy trước khi bật chia sẻ.
 
+## Kênh Dev
+
+Bản Dev dành cho việc thử thay đổi của GC V2Ray. Sau khi cài APK Dev lần đầu, vào **Cài đặt → Cập nhật → Kiểm tra ngay**. Khi có bản mới, chọn **Cập nhật ngay** và xác nhận cài đặt trên Android. [Mở demo giao diện trên điện thoại](https://gc-v2ray-neon-mobile-demo.goodbison512.chatgpt.site)
+
+Mỗi APK Dev có mã phiên bản tăng dần. GitHub Actions có thể build từ nhánh `dev` khi repo đã cấu hình khóa ký GC V2Ray theo biến bí mật của CI. CI kiểm tra chữ ký và đưa APK ARM64, Universal cùng thông tin cập nhật lên nhánh `dev-build`.
+
+Để build và đăng Dev từ môi trường có khóa ký của GC V2Ray, chạy các lệnh sau tại gốc repo sau khi commit mã nguồn.
+
+```sh
+GC_DEV_VERSION_CODE=$(python3 .github/scripts/publish-dev.py next-code) || exit 1
+export GC_DEV_VERSION_CODE
+bash build.sh
+python3 .github/scripts/publish-dev.py publish \
+  --arm64 dist/*-arm64-v8a.apk \
+  --universal dist/*-universal.apk \
+  --notes 'Mô tả thay đổi cho bản Dev'
+```
+
 ## Build từ mã nguồn
 
 Cần JDK 17 trở lên, Gradle 8.9, Android SDK Platform 35 và Build Tools 35.0.0, Android NDK, cùng phiên bản Go ghi trong `core/xray-core/go.mod`. Đặt `ANDROID_HOME` và `ANDROID_NDK_HOME` trỏ đến SDK và NDK tương ứng.

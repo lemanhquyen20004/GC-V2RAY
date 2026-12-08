@@ -25,7 +25,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Update check against {@link #UPDATE_URL} (stable) or {@link #ALPHA_UPDATE_URL} (alpha builds).
+ * Update check for stable, alpha and GC V2Ray Dev builds.
  *
  * The WebView is not allowed to touch the network (see MainActivity), so the request is made here, in the
  * app process, and only the parsed result goes back to the WebUI as JSON:
@@ -39,7 +39,7 @@ import java.util.concurrent.TimeUnit;
  *
  * "Newer" is decided by versionCode; alpha builds share one versionCode between many builds, so on an equal
  * versionCode the version string (x-alpha-build-<hash>) decides: different from the installed one = update.
- * The download is not done in the app: the WebUI hands the APK link to the browser (KsuBridge.openUrl).
+ * APKs are verified and handed to Android's package installer by ApkInstaller.
  *
  * No cache: every request carries a changing {@code nocache=<time>} parameter plus no-cache headers, so a fresh
  * update.json is read each time (see {@link #noCacheUrl}).
@@ -53,14 +53,21 @@ final class UpdateChecker {
     static final String UPDATE_URL = "https://raw.githubusercontent.com/vincentng295/magic-v2ray-site/refs/heads/main/update.json";
     /** Alpha builds (versionName "x-alpha-build-<hash>", stamped by CI on the alpha branch only). */
     static final String ALPHA_UPDATE_URL = "https://raw.githubusercontent.com/vincentng295/Magic_V2Ray/refs/heads/alpha-build/update.json";
+    private static final String DEV_UPDATE_URL = "https://raw.githubusercontent.com/lemanhquyen20004/GC-V2RAY/refs/heads/dev-build/update.json";
     private static final String ALPHA_PREFIX = "x-alpha-build-";
+
+    private static boolean isDev(String name) {
+        return name.matches(".+-dev\\.[0-9]+");
+    }
 
     /**
      * Tried in order until one answers. raw.githubusercontent.com is blocked in some countries (China), so
      * the rest are mirrors. Each must serve the same update.json over https.
      */
     private static String[] updateUrls(JSONObject cur) {
-        String u = cur.optString("name", "").startsWith(ALPHA_PREFIX) ? ALPHA_UPDATE_URL : UPDATE_URL;
+        String name = cur.optString("name", "");
+        if (isDev(name)) return new String[]{DEV_UPDATE_URL};
+        String u = name.startsWith(ALPHA_PREFIX) ? ALPHA_UPDATE_URL : UPDATE_URL;
         return new String[]{u, "https://gh-proxy.com/" + u};
     }
 
@@ -96,6 +103,13 @@ final class UpdateChecker {
     private static SharedPreferences sp(Context c) {
         Context app = c.getApplicationContext();
         return (app != null ? app : c).getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    private static SharedPreferences resultPrefs(Context c, JSONObject cur) {
+        if (isDev(cur.optString("name", ""))) {
+            return c.getSharedPreferences(PREFS + "_dev", Context.MODE_PRIVATE);
+        }
+        return sp(c);
     }
 
     // ------------------------------------------------------------------ settings
@@ -144,6 +158,10 @@ final class UpdateChecker {
             String version = j.optString("version", "").trim();
             if (code <= 0 || version.isEmpty()) throw new JSONException("update.json has no version");
 
+            if (isDev(cur.optString("name", "")) && !isDev(version)) {
+                throw new JSONException("Dev update has an invalid version");
+            }
+
             String universal = httpsOrEmpty(j.optString("zipUrl", ""));
             String url = universal;
             JSONObject arch = j.optJSONObject("arch");
@@ -168,7 +186,7 @@ final class UpdateChecker {
             res.put("notes", notes(j, changelog, avail));
             res.put("checkedAt", System.currentTimeMillis());
             res.put("current", cur);
-            sp(c).edit()
+            resultPrefs(c, cur).edit()
                     .putLong(K_LAST_CHECK, System.currentTimeMillis())
                     .putString(K_LAST_RESULT, res.toString())
                     .apply();
@@ -189,7 +207,7 @@ final class UpdateChecker {
         long have = cur.optLong("code", 0);
         if (code != have) return code > have;
         String name = cur.optString("name", "").trim();
-        return !version.isEmpty() && !name.isEmpty() && !version.equals(name);
+        return !isDev(name) && !version.isEmpty() && !name.isEmpty() && !version.equals(name);
     }
 
     /**
@@ -199,7 +217,7 @@ final class UpdateChecker {
     static String[] apkUrls(Context c) {
         java.util.List<String> out = new java.util.ArrayList<>();
         try {
-            String last = sp(c).getString(K_LAST_RESULT, "");
+            String last = resultPrefs(c, current(c)).getString(K_LAST_RESULT, "");
             if (last.isEmpty()) return new String[0];
             JSONObject r = new JSONObject(last);
             String a = httpsOrEmpty(r.optString("url", ""));
@@ -214,7 +232,7 @@ final class UpdateChecker {
     /** versionCode announced by the last good check, 0 when unknown. */
     static long lastVersionCode(Context c) {
         try {
-            String last = sp(c).getString(K_LAST_RESULT, "");
+            String last = resultPrefs(c, current(c)).getString(K_LAST_RESULT, "");
             return last.isEmpty() ? 0 : new JSONObject(last).optLong("versionCode", 0);
         } catch (JSONException e) {
             return 0;
@@ -227,7 +245,7 @@ final class UpdateChecker {
         try {
             JSONObject cur = current(c);
             out.put("current", cur);
-            String last = sp(c).getString(K_LAST_RESULT, "");
+            String last = resultPrefs(c, cur).getString(K_LAST_RESULT, "");
             if (!last.isEmpty()) {
                 JSONObject r = new JSONObject(last);
                 // The app may have been updated since: re-evaluate against the installed version.
@@ -340,7 +358,7 @@ final class UpdateChecker {
         final Context app = c.getApplicationContext() != null ? c.getApplicationContext() : c;
         syncJob(app);
         if (!autoEnabled(app)) return;
-        long last = sp(app).getLong(K_LAST_CHECK, 0);
+        long last = resultPrefs(app, current(app)).getLong(K_LAST_CHECK, 0);
         long now = System.currentTimeMillis();
         if (last <= now && now - last < MIN_INTERVAL_MS) return;
         runAuto(app, null);

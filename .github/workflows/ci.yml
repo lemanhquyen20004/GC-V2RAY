@@ -2,9 +2,13 @@ name: CI
 
 on:
   push:
-    branches: [ "**" ]
+    branches-ignore: [ "dev-build" ]
   pull_request:
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.ref == 'refs/heads/dev' && 'gc-dev' || github.run_id }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/dev' }}
 
 jobs:
   shell:
@@ -271,6 +275,12 @@ jobs:
             exit 1
           fi
 
+      - name: Allocate Dev version code
+        if: github.repository == 'lemanhquyen20004/GC-V2RAY' && github.ref == 'refs/heads/dev'
+        run: |
+          code=$(python3 .github/scripts/publish-dev.py next-code)
+          echo "GC_DEV_VERSION_CODE=$code" >> "$GITHUB_ENV"
+
       # APKs only (build.sh checks each one doubles as a flashable module zip).
       - name: Run release packager
         env:
@@ -391,6 +401,39 @@ jobs:
           env:
             GH_TOKEN: ${{ github.token }}
           run: gh release edit "${{ steps.ver.outputs.tag }}" --draft=false
+
+  publish_dev:
+    name: Publish GC V2Ray Dev APKs
+    if: github.repository == 'lemanhquyen20004/GC-V2RAY' && github.ref == 'refs/heads/dev'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/download-artifact@v4
+        with:
+          name: magic_v2ray-arm64-v8a
+          path: dist/dev-arm64
+      - uses: actions/download-artifact@v4
+        with:
+          name: magic_v2ray-universal
+          path: dist/dev-universal
+      - name: Verify and publish signed Dev APKs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh auth setup-git --hostname github.com
+          python3 .github/scripts/publish-dev.py publish \
+            --arm64 dist/dev-arm64/*-arm64-v8a.apk \
+            --universal dist/dev-universal/*-universal.apk \
+            --notes "$(git log -1 --format=%s)"
 
   # Alpha builds are no longer GitHub releases: every push to `alpha` force-pushes
   # one fresh orphan commit to the `alpha-build` branch holding the three APKs with

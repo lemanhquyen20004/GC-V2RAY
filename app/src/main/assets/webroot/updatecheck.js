@@ -106,6 +106,8 @@
 
     function render() {
         var upd = newer(), cur = info.current.name || '';
+        var badge = document.querySelector('.gc-version');
+        if (badge && cur) badge.textContent = cur;
         var status = $('app-update-status');
         if (status && !checking) {
             if (upd) status.textContent = t('update_available', { version: upd.version, current: cur });
@@ -146,6 +148,8 @@
             b.disabled = true;
             b.textContent = label;
         });
+        var badge = document.querySelector('.gc-version');
+        if (badge && cur) badge.textContent = cur;
         var status = $('app-update-status');
         if (status) status.textContent = label;
     }

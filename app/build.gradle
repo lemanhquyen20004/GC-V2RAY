@@ -9,6 +9,16 @@ def modProp = { String key ->
     return m.find() ? m.group(1).trim() : null
 }
 
+def devCode = providers.environmentVariable('GC_DEV_VERSION_CODE').orNull
+def baseCode = modProp('versionCode').toInteger()
+def baseName = modProp('version').split(' & ')[0]
+if (devCode && (!(devCode ==~ /[1-9][0-9]*/) || devCode.toLong() <= baseCode || devCode.toLong() > 2100000000)) {
+    throw new GradleException('GC_DEV_VERSION_CODE must be an Android versionCode greater than the source version')
+}
+def buildCode = devCode ? devCode.toInteger() : baseCode
+def buildName = devCode ? "${baseName}-dev.${buildCode}".toString() : baseName
+def devUpdateUrl = 'https://raw.githubusercontent.com/lemanhquyen20004/GC-V2RAY/refs/heads/dev-build/update.json'
+
 def genRes = layout.buildDirectory.dir("generated/module-res").get().asFile
 
 android {
@@ -19,8 +29,8 @@ android {
         applicationId 'com.gacon.gcv2ray'
         minSdk 26
         targetSdk 34
-        versionCode modProp('versionCode').toInteger()
-        versionName modProp('version').split(' & ')[0]
+        versionCode buildCode
+        versionName buildName
     }
 
     compileOptions {
@@ -110,8 +120,19 @@ dependencies {
 // The executables are the lib/<abi>/lib*.so entries (see jniLibs below).
 tasks.register('stageModuleAssets', Sync) {
     into genRes
+    inputs.properties(buildCode: buildCode, buildName: buildName, devUpdateUrl: devCode ? devUpdateUrl : '')
     from("$rootDir/module") {
         include 'customize.sh', 'service.sh', 'uninstall.sh', 'action.sh', 'module.prop'
+        if (devCode) {
+            filesMatching('module.prop') {
+                filter { String line ->
+                    if (line.startsWith('version=')) return "version=${buildName}".toString()
+                    if (line.startsWith('versionCode=')) return "versionCode=${buildCode}".toString()
+                    if (line.startsWith('updateJson=')) return "updateJson=${devUpdateUrl}".toString()
+                    return line
+                }
+            }
+        }
     }
     from("$rootDir/module/META-INF") {
         include 'com/google/android/update-binary', 'com/google/android/updater-script'
