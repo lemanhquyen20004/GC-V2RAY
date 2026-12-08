@@ -50,7 +50,7 @@ import java.util.concurrent.TimeUnit;
 final class UpdateChecker {
 
     /** Stable builds. */
-    static final String UPDATE_URL = "https://raw.githubusercontent.com/vincentng295/magic-v2ray-site/refs/heads/main/update.json";
+    static final String UPDATE_URL = "https://github.com/lemanhquyen20004/GC-V2RAY/releases/latest/download/update.json";
     /** Alpha builds (versionName "x-alpha-build-<hash>", stamped by CI on the alpha branch only). */
     static final String ALPHA_UPDATE_URL = "https://raw.githubusercontent.com/vincentng295/Magic_V2Ray/refs/heads/alpha-build/update.json";
     private static final String DEV_UPDATE_URL = "https://raw.githubusercontent.com/lemanhquyen20004/GC-V2RAY/refs/heads/dev-build/vdev.json";
@@ -67,8 +67,10 @@ final class UpdateChecker {
     private static String[] updateUrls(JSONObject cur) {
         String name = cur.optString("name", "");
         if (isDev(name)) return new String[]{DEV_UPDATE_URL};
-        String u = name.startsWith(ALPHA_PREFIX) ? ALPHA_UPDATE_URL : UPDATE_URL;
-        return new String[]{u, "https://gh-proxy.com/" + u};
+        if (name.startsWith(ALPHA_PREFIX)) {
+            return new String[]{ALPHA_UPDATE_URL, "https://gh-proxy.com/" + ALPHA_UPDATE_URL};
+        }
+        return new String[]{UPDATE_URL};
     }
 
     /** Auto check is on until the user turns it off in App settings. */
@@ -106,10 +108,10 @@ final class UpdateChecker {
     }
 
     private static SharedPreferences resultPrefs(Context c, JSONObject cur) {
-        if (isDev(cur.optString("name", ""))) {
-            return c.getSharedPreferences(PREFS + "_dev", Context.MODE_PRIVATE);
-        }
-        return sp(c);
+        String name = cur.optString("name", "");
+        if (isDev(name)) return c.getSharedPreferences(PREFS + "_dev", Context.MODE_PRIVATE);
+        if (name.startsWith(ALPHA_PREFIX)) return sp(c);
+        return c.getSharedPreferences(PREFS + "_release", Context.MODE_PRIVATE);
     }
 
     // ------------------------------------------------------------------ settings
@@ -207,7 +209,7 @@ final class UpdateChecker {
         long have = cur.optLong("code", 0);
         if (code != have) return code > have;
         String name = cur.optString("name", "").trim();
-        return !isDev(name) && !version.isEmpty() && !name.isEmpty() && !version.equals(name);
+        return name.startsWith(ALPHA_PREFIX) && !version.isEmpty() && !version.equals(name);
     }
 
     /**

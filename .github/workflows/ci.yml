@@ -381,6 +381,11 @@ jobs:
             tag: ${{ steps.ver.outputs.tag }}
             asset-pattern: "magic_v2ray-*.zip"
 
+        - name: Write the release update manifest
+          env:
+            RELEASE_TAG: ${{ steps.ver.outputs.tag }}
+          run: python3 .github/scripts/write-release-update.py "$GITHUB_REPOSITORY" "$RELEASE_TAG" dist --notes CHANGELOG.md
+
         # Created as a DRAFT with every asset attached, then published below:
         # an immutable release locks its assets the moment it is published, so
         # uploading after publishing does not work.
@@ -396,6 +401,7 @@ jobs:
             files: |
               dist/*.apk
               dist/*-stub.zip
+              dist/update.json
 
         - name: Publish release
           env:
