@@ -15,10 +15,10 @@ bool worker_wait(int stop_fd, unsigned ms);
 int  get_active_interface(char *out, size_t cap);     /* 0 ok, -1 none */
 int  get_upstream_interface(char *out, size_t cap);
 int  read_table_index(const char *iface);             /* -1 if absent */
-int  apply_mark_rule(const char *iface);
-int  refresh_mark_rule(void);
-int  get_marked_interface(char *out, size_t cap);
-void remove_mark_rule(void);                           /* fwmark rule, v4 + v6 */
+int  apply_uid_rule(const char *iface);               /* uidrange MV_XRAY_UID lookup <iface table>; ""/NULL = remove */
+int  refresh_uid_rule(void);
+int  get_routed_interface(char *out, size_t cap);
+void remove_uid_rule(void);                            /* v4 + v6 (and the legacy fwmark 255 rule) */
 void print_netinfo(void);
 void iface_monitor_start(void);
 void iface_monitor_stop(void);
@@ -41,6 +41,8 @@ long self_app_uid(int tries);          /* uid of the GC V2Ray app, -1 if unknown
 
 /* routing.c */
 int  apply_routing_rules(void);
+void webui_rules_sync(void);          /* routing.c: move the WebUI bypass rules to the port in webui_remote.json */
+int  webui_port(void);                /* webui.c: TCP port of the switched-on remote WebUI, 0 = off */
 void clear_routing_rules(void);
 int  configure_tun_iface(void);
 void install_tun_blackhole(void);
@@ -48,6 +50,10 @@ void hold_traffic(void);
 void release_traffic(void);
 void proxy_allow_self(bool remove); /* let the app itself reach the proxy inbound (see routing.c) */
 void root_direct_window(bool on);   /* soft restart: let uid 0 bypass the tun blackhole */
+
+/* dnsrefresh.c - re-pin localdns / gateway.local / outbound domain IPs after a network change (app_process) */
+int  dns_refresh_run(void);       /* network changed while xray runs: refresh + restart xray */
+void dns_refresh_prepare(void);   /* before xray starts: refresh only, no restart */
 
 /* latency.c */
 void latency_monitor_start(void);
@@ -81,6 +87,11 @@ void xlog_save(const char *path);           /* xlog_dump(path, 0), errors ignore
 /* subupdate.c - subscription auto-update worker (hourly; writes pending_sublist.txt for the WebUI) */
 void sub_update_start(void);
 void sub_update_stop(void);
+
+/* dnsrefresh.c / webui.c - the app's APK copy for app_process helpers, and the remote WebUI supervisor (root mode) */
+bool find_apk(char *out, size_t cap);   /* <moddir>/app.apk, copied from `pm path` when missing */
+void webui_start(void);
+void webui_stop(void);
 
 /* control.c */
 int  control_run_prepare(void);        /* create + open the FIFO */

@@ -10,8 +10,9 @@
 #   ./build.sh                     -> APKs: arm64-v8a, armeabi-v7a, x86_64, x86 and universal
 #   ./build.sh --update-xray       -> force rebuild of xray even if up to date
 #   ./build.sh --update-helper     -> force rebuild of xhuskydg_helper even if up to date
+#   ./build.sh --update-busybox    -> force rebuild of busybox even if up to date
 #
-# Needs JDK 17, Gradle 8.7+, curl + unzip (BoringSSL download), Go (version from core/xray-core/go.mod) and an
+# Needs JDK 17, Gradle 9.4.1+, curl + unzip (BoringSSL download), Go (version from core/xray-core/go.mod) and an
 # Android SDK (see check_apk_tools below).
 #
 # xray is built from source in core/xray-core (GOOS=android, cgo with the NDK clang). The result is cached per-arch in module/bin/<arch>/xray, stamped in
@@ -23,6 +24,10 @@
 # is cached per-arch in module/bin/<arch>/xhuskydg_helper, stamped in
 # module/bin/<arch>/xhuskydg_helper.version with a hash of native/ + build settings, and
 # rebuilt whenever the sources change or --update-helper is passed.
+# The helper only runs the xray it was built with: build_helper hashes module/bin/<arch>/xray (SHA-256) and compiles
+# the digest in (-DMV_XRAY_SHA256, native/jni/service/xray_verify.c). The service daemon, `openxtun` and `vpnrun`
+# refuse to exec any xray binary with a different digest. The digest is part of the helper's cache stamp, so a
+# changed xray always rebuilds the helper; verify_flashable also checks that each APK carries that exact xray.
 # It also carries curl (`xhuskydg_helper curl ...`): native/curl is vendored curl-android (curl tool + libcurl +
 # nghttp2/nghttp3/ngtcp2) compiled with the NDK and linked against BoringSSL, which build.sh downloads (Maven
 # Central AAR, cached in native/curl/.deps; MV_BORINGSSL_DIR / MV_BORINGSSL_VERSION override it).
@@ -90,11 +95,15 @@ need() {
     done
 }
 
+# 16 KB page devices: align the LOAD segments of every executable built here (a no-op for 32-bit ABIs).
+PAGE_LDFLAG="-Wl,-z,max-page-size=16384"
+
 xray_src_hash() {
     {
         find core/xray-core -type f \( -name '*.go' -o -name 'go.mod' -o -name 'go.sum' \) \
             -not -path '*/.git/*' -print0 | sort -z | xargs -0 sha256sum
         go version
+        echo "ldflag=${PAGE_LDFLAG}"
     } | sha256sum | cut -d' ' -f1
 }
 
@@ -127,7 +136,7 @@ build_xray() {
     mkdir -p "$dest"
     ( cd core/xray-core && \
       CGO_ENABLED=1 CC="$cc" GOOS=android GOARCH="$goarch" GOARM=7 GO386=softfloat \
-      go build -trimpath -buildvcs=false -ldflags "-s -w -buildid= -checklinkname=0" \
+      go build -trimpath -buildvcs=false -ldflags "-s -w -buildid= -checklinkname=0 -extldflags=${PAGE_LDFLAG}" \
           -o "${root}/${dest}/xray" ./main )
     chmod 0755 "${dest}/xray"
     echo -n "$hash" > "$vfile"
@@ -200,11 +209,17 @@ build_curl_lib() {
     echo -n "$hash" > "$out/.stamp"
 }
 
+# SHA-256 of the xray binary built for <arch>; baked into that arch's xhuskydg_helper.
+xray_sha256() { sha256sum "module/bin/$1/xray" | cut -d' ' -f1; }
+
 helper_src_hash() {
+    local arch="$1"
     { find native -type f \( -name '*.c' -o -name '*.cpp' -o -name '*.h' \) -not -path 'native/tests/*' \
-            -not -path 'native/curl/*' -print0 | sort -z | xargs -0 sha256sum
+            -not -path 'native/curl/*' -not -path 'native/busybox*' -not -path 'native/.build-busybox/*' -print0 | sort -z | xargs -0 sha256sum
       echo "xtables_lock=${MV_XTABLES_LOCK}"
       echo "curl=$(curl_src_hash)"
+      echo "ldflag=${PAGE_LDFLAG}"
+      echo "xray_sha256=$(xray_sha256 "$arch")"
     } | sha256sum | cut -d' ' -f1
 }
 
@@ -212,7 +227,9 @@ build_helper() {
     local arch="$1"
     local dest="module/bin/${arch}"
     local vfile="${dest}/xhuskydg_helper.version"
-    local hash; hash=$(helper_src_hash)
+    need "${dest}/xray"          # build_xray runs first: its digest is compiled into the helper
+    local xsha; xsha=$(xray_sha256 "$arch")
+    local hash; hash=$(helper_src_hash "$arch")
     if [[ "$FORCE_UPDATE_HELPER" != "1" && -x "${dest}/xhuskydg_helper" && -f "$vfile" && "$(cat "$vfile")" == "$hash" ]]; then
         echo "==> module/bin/${arch}/xhuskydg_helper is up to date, skipping build"
         return
@@ -233,11 +250,12 @@ build_helper() {
     fetch_boringssl "$arch"; locate_boringssl "$arch"
     build_curl_lib "$arch" "$cc" "${tc}/llvm-ar"
 
-    echo "==> building xhuskydg_helper for ${arch} (NDK: ${ndk})"
+    echo "==> building xhuskydg_helper for ${arch} (NDK: ${ndk}, xray sha256 ${xsha})"
     local obj; obj=$(mktemp -d)
     local cflags=(-std=gnu11 -D_GNU_SOURCE -Os -ffunction-sections -fdata-sections
                   -fstack-protector-strong -Wall -Wextra -Wno-override-init
-                  "-DMV_XTABLES_LOCK=\"${MV_XTABLES_LOCK}\"")
+                  "-DMV_XTABLES_LOCK=\"${MV_XTABLES_LOCK}\""
+                  "-DMV_XRAY_SHA256=\"${xsha}\"")
     local cxxflags=(-std=c++17 -Os -ffunction-sections -fdata-sections)
     local objs=() src o
     for src in native/jni/service/*.c; do
@@ -253,7 +271,7 @@ build_helper() {
     mkdir -p "$dest"
     # curl's archive comes before BoringSSL (it needs it); zlib is the NDK's static libz.a.
     "$cxx" "${objs[@]}" "native/curl/.build/${arch}/libmvcurl.a" "$BSSL_SSL" "$BSSL_CRYPTO" \
-        -static -Wl,--gc-sections -lz -o "${obj}/xhuskydg_helper"
+        -static -Wl,--gc-sections "$PAGE_LDFLAG" -lz -o "${obj}/xhuskydg_helper"
     "${tc}/llvm-strip" "${obj}/xhuskydg_helper"
     install -m 0755 "${obj}/xhuskydg_helper" "${dest}/xhuskydg_helper"
     echo -n "$hash" > "$vfile"
@@ -261,23 +279,39 @@ build_helper() {
     echo "    built ${dest}/xhuskydg_helper ($(du -h "${dest}/xhuskydg_helper" | cut -f1))"
 }
 
-# BusyBox (osm0sis busybox-ndk, static, GPLv2) for the non-root app: its applets are symlinked
-# into files/module/bin at runtime (NonRootEnv). Committed; fetched only if missing.
-fetch_busybox() {
-    local arch="$1" name
-    [[ -x "module/bin/${arch}/busybox" ]] && return
-    case "$arch" in
-        arm64-v8a)   name=busybox-arm64-selinux ;;
-        armeabi-v7a) name=busybox-arm-selinux ;;
-        x86_64)      name=busybox-x86_64-selinux ;;
-        x86)         name=busybox-x86-selinux ;;
-        *) echo "unknown arch: $arch" >&2; exit 1 ;;
-    esac
-    echo "==> fetching busybox (${arch})"
-    mkdir -p "module/bin/${arch}"
-    curl -fsSL -o "module/bin/${arch}/busybox" \
-        "https://github.com/Magisk-Modules-Repo/busybox-ndk/raw/refs/heads/master/${name}"
-    chmod 0755 "module/bin/${arch}/busybox"
+# BusyBox for the non-root app (its applets are symlinked into files/module/bin at runtime, NonRootEnv),
+# built static with ndk-build from native/busybox (topjohnwu/ndk-busybox, GPLv2); native/busybox-jni holds the
+# build files and the libselinux / pcre2 submodules. Needs NDK r27+ (16 KB pages). Cached like the helper.
+busybox_src_hash() {
+    {
+        find native/busybox native/busybox-jni -type f \( -name '*.c' -o -name '*.h' -o -name '*.S' -o -name '*.mk' \) \
+            -not -path '*/.git/*' -print0 | sort -z | xargs -0 sha256sum
+        cat "$(find_ndk)/source.properties"
+    } | sha256sum | cut -d' ' -f1
+}
+
+build_busybox() {
+    local arch="$1" root="$PWD"
+    local dest="module/bin/${arch}"
+    local vfile="${dest}/busybox.version"
+    local ndk hash; ndk=$(find_ndk); hash=$(busybox_src_hash)
+    if [[ "$FORCE_UPDATE_BUSYBOX" != "1" && -x "${dest}/busybox" && -f "$vfile" && "$(cat "$vfile")" == "$hash" ]]; then
+        echo "==> ${dest}/busybox is up to date, skipping build"
+        return
+    fi
+    local rev; rev=$(sed -n 's/^Pkg.Revision *= *\([0-9]*\).*/\1/p' "$ndk/source.properties")
+    (( ${rev:-0} >= 27 )) || { echo "busybox needs NDK r27+ (found r${rev:-?} at $ndk)" >&2; exit 1; }
+    echo "==> building busybox for ${arch} (NDK: ${ndk})"
+    local out="${root}/native/.build-busybox"
+    # -C native/busybox: its Android.mk uses "-include include/autoconf.h" relative to that directory.
+    "$ndk/ndk-build" -C native/busybox -j"$(nproc 2>/dev/null || echo 4)" \
+        NDK_PROJECT_PATH=. \
+        APP_BUILD_SCRIPT="${root}/native/busybox-jni/Android.mk" \
+        NDK_APPLICATION_MK="${root}/native/busybox-jni/Application.mk" \
+        APP_ABI="$arch" NDK_OUT="${out}/obj" NDK_LIBS_OUT="${out}/libs"
+    mkdir -p "$dest"
+    install -m 0755 "${out}/libs/${arch}/busybox" "${dest}/busybox"
+    echo -n "$hash" > "$vfile"
 }
 
 # Stages the executables as fake JNI libs so the APK can carry them per
@@ -315,6 +349,8 @@ check_apk_tools() {
     fi
 
     [[ -f core/xray-core/go.mod ]] || problems+=("core/xray-core is missing (run: git submodule update --init --recursive).")
+    [[ -f native/busybox/Android.mk && -d native/busybox-jni/selinux/libselinux && -d native/busybox-jni/pcre/src ]] \
+        || problems+=("busybox sources are missing (run: git submodule update --init --recursive).")
     command -v go >/dev/null 2>&1 || problems+=("Go is not installed (see core/xray-core/go.mod for the required version): https://go.dev/dl/")
 
     if [[ -x ./gradlew ]]; then
@@ -322,23 +358,23 @@ check_apk_tools() {
     elif command -v gradle >/dev/null 2>&1; then
         GRADLE_CMD="gradle"
         read -r gmaj gmin < <(gradle --version 2>/dev/null | sed -n 's/^Gradle \([0-9]*\)\.\([0-9]*\).*/\1 \2/p' | head -n 1)
-        if [[ -z "${gmaj:-}" ]] || (( gmaj < 8 || (gmaj == 8 && gmin < 7) )); then
-            problems+=("Gradle ${gmaj:-?}.${gmin:-?} is too old; the Android Gradle Plugin here needs Gradle 8.7+ (8.9 recommended).
-      Install a newer one, e.g.: curl -s https://get.sdkman.io | bash && sdk install gradle 8.9
+        if [[ -z "${gmaj:-}" ]] || (( gmaj < 9 || (gmaj == 9 && gmin < 4) )); then
+            problems+=("Gradle ${gmaj:-?}.${gmin:-?} is too old; the Android Gradle Plugin here needs Gradle 9.4.1+ (9.4.1 recommended).
+      Install a newer one, e.g.: curl -s https://get.sdkman.io | bash && sdk install gradle 9.4.1
       (distro packages such as apt's gradle are usually too old)")
         fi
     else
-        problems+=("Gradle is not installed. Install Gradle 8.9 (needs JDK 17):
-      SDKMAN (Linux/macOS):  curl -s https://get.sdkman.io | bash && sdk install gradle 8.9
+        problems+=("Gradle is not installed. Install Gradle 9.4.1 (needs JDK 17):
+      SDKMAN (Linux/macOS):  curl -s https://get.sdkman.io | bash && sdk install gradle 9.4.1
       Homebrew:              brew install gradle
       Manual:                https://gradle.org/install/   (apt's gradle package is too old)
-      Then re-run ./build.sh. (Optional: 'gradle wrapper --gradle-version 8.9' once, to get ./gradlew.)")
+      Then re-run ./build.sh. (Optional: 'gradle wrapper --gradle-version 9.4.1' once, to get ./gradlew.)")
     fi
 
     if [[ -z "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}" ]] && ! grep -qs '^sdk.dir=' local.properties; then
         problems+=("Android SDK not found. Set ANDROID_HOME (or sdk.dir in local.properties) to an SDK that has
-      platform android-35 and build-tools:
-      sdkmanager \"platforms;android-35\" \"build-tools;35.0.0\"
+      platform android-37.0 and build-tools:
+      sdkmanager \"platforms;android-37.0\" \"build-tools;36.0.0\"
       (the SDK comes with Android Studio, or as the standalone command-line tools:
        https://developer.android.com/studio#command-tools)")
     fi
@@ -373,13 +409,18 @@ verify_flashable() {
         for lib in libxray.so libxhuskydg_helper.so libbusybox.so; do
             grep -q " lib/${abi}/${lib}\$" <<<"$list" || { echo "!! $f is missing lib/${abi}/${lib}" >&2; exit 1; }
         done
+        # the xray in the APK must be the one whose digest this ABI's helper has compiled in
+        local want got
+        want=$(xray_sha256 "$abi")
+        got=$(unzip -p "$f" "lib/${abi}/libxray.so" | sha256sum | cut -d' ' -f1)
+        [[ "$got" == "$want" ]] || { echo "!! $f: lib/${abi}/libxray.so (sha256 $got) is not the xray the helper expects ($want)" >&2; exit 1; }
     done
 }
 
 build_apk() {
     local a f name
     for a in arm64-v8a armeabi-v7a x86_64 x86; do
-        build_xray "$a"; build_helper "$a"; fetch_busybox "$a"; stage_jnilibs "$a"
+        build_xray "$a"; build_helper "$a"; build_busybox "$a"; stage_jnilibs "$a"
     done
     echo "==> ${GRADLE_CMD} assembleRelease"
     rm -f app/build/outputs/apk/release/*.apk
@@ -395,6 +436,7 @@ build_apk() {
 
 FORCE_UPDATE_XRAY=0
 FORCE_UPDATE_HELPER=0
+FORCE_UPDATE_BUSYBOX=0
 # xtables lock file netd uses (compiled into the service daemon); differs per ROM.
 MV_XTABLES_LOCK="${MV_XTABLES_LOCK:-/system/etc/xtables.lock}"
 # BoringSSL release (vvb2060 prefab AAR on Maven Central) linked into the curl applet.
@@ -404,7 +446,8 @@ for a in "$@"; do
     case "$a" in
         --update-xray)     FORCE_UPDATE_XRAY=1 ;;
         --update-helper)   FORCE_UPDATE_HELPER=1 ;;
-        *) echo "usage: $0 [--update-xray] [--update-helper]" >&2; exit 2 ;;
+        --update-busybox)  FORCE_UPDATE_BUSYBOX=1 ;;
+        *) echo "usage: $0 [--update-xray] [--update-helper] [--update-busybox]" >&2; exit 2 ;;
     esac
 done
 

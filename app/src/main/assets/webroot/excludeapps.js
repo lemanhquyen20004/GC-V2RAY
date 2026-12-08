@@ -20,6 +20,8 @@
 const EXCLUDE_PAGE_SIZE = 40;
 const EXCLUDE_AUTO_APPLY_DELAY_MS = 1000;
 const EXCLUDE_PKG_RE = /^[A-Za-z0-9_.]+$/;
+// A list line: "<pkg>" = the app of the owner (user 0), "<pkg>@<user>" = its instance in another Android user.
+const EXCLUDE_ENTRY_RE = /^[A-Za-z0-9_.]+(@[0-9]+)?$/;
 
 const _exclude = {
     inited: false,
@@ -31,6 +33,8 @@ const _exclude = {
     loadedCount: 0,
     endReached: false,
     filter: 'user',        // user | system | all | excluded
+    userFilter: 'all',     // all | <android user id>: only apps installed for that user
+    users: [],             // [{ id, name }] other Android users that have apps (Dual apps, work profile, ...)
     query: '',
     searchTimer: null,
     applyTimer: null,
@@ -58,6 +62,82 @@ function _ksuCall(name, ...args) {
     }
 }
 
+// Apps of the other Android users: Xiaomi / Redmi "Dual apps" (user 999), Samsung Secure Folder (150), work
+// profiles (10+). The package API above only sees the owner (user 0). The native side excludes a listed package in
+// every user, so these only need to be listed: an app that exists only in a clone is added to the list, and the
+// others get a note naming the users that have it. Needs a root shell (empty otherwise).
+const _LIST_OTHER_USERS_CMD = String.raw`pm list users 2>/dev/null | sed -n 's/.*UserInfo{\([0-9]*\):\([^:]*\):.*/\1 \2/p' | while read u name; do [ "$u" = 0 ] && continue; echo "#$u $name"; pm list packages --user "$u" 2>/dev/null | cut -d: -f2; done`;
+
+// Preferred source: UsersMain (Java, run as root through app_process): real user names, labels and system flags,
+// read with the UserManager / PackageManager APIs. `pm list` (above) is the fallback when it prints nothing.
+const _USERS_JAVA_CMD = `CLASSPATH=${MODDIR}/app.apk app_process /system/bin com.gacon.gcv2ray.UsersMain 2>/dev/null`;
+
+function _mergeOtherUsers(apps, add) {
+    const byPkg = new Map(apps.map(a => [a.packageName, a]));
+    add(byPkg, apps);
+}
+
+function _withOtherUsers(apps, callback) {
+    execShell(_USERS_JAVA_CMD, (out) => {
+        let done = false;
+        try {
+            const line = String(out || '').split('\n').map(l => l.trim()).find(l => l.startsWith('{"users"'));
+            if (line) {
+                const j = JSON.parse(line);
+                const names = new Map((j.users || []).map(u => [u.id, u.name || '']));
+                _mergeOtherUsers(apps, (byPkg, list) => {
+                    (j.apps || []).forEach(x => {
+                        if (!x || !EXCLUDE_PKG_RE.test(x.p)) return;
+                        const u = { id: String(x.u), name: names.get(x.u) || '', uid: Number.isInteger(x.uid) ? x.uid : undefined };
+                        if (u.uid !== undefined && typeof rememberUserUid === 'function') rememberUserUid(x.p + '@' + x.u, u.uid);
+                        let app = byPkg.get(x.p);
+                        if (!app) {
+                            app = { packageName: x.p, appLabel: x.l || x.p, isSystem: x.s === true, owner: false, users: [] };
+                            byPkg.set(x.p, app);
+                            list.push(app);
+                        }
+                        (app.users = app.users || []).push(u);
+                    });
+                });
+                done = true;
+            }
+        } catch (e) {
+            console.warn('[exclude] UsersMain output unusable, using pm', e);
+        }
+        if (done) { callback(apps); return; }
+        _withOtherUsersPm(apps, callback);
+    });
+}
+
+function _withOtherUsersPm(apps, callback) {
+    execShell(_LIST_OTHER_USERS_CMD, (out) => {
+        try {
+            const byPkg = new Map(apps.map(a => [a.packageName, a]));
+            let cur = null;
+            String(out || '').split('\n').forEach(raw => {
+                const line = raw.trim();
+                if (!line) return;
+                if (line[0] === '#') {
+                    const m = line.match(/^#(\d+)\s*(.*)$/);
+                    cur = m ? { id: m[1], name: m[2] } : null;
+                    return;
+                }
+                if (!cur || !EXCLUDE_PKG_RE.test(line)) return;
+                let app = byPkg.get(line);
+                if (!app) {
+                    app = { packageName: line, appLabel: line, isSystem: false, owner: false, users: [] };
+                    byPkg.set(line, app);
+                    apps.push(app);
+                }
+                (app.users = app.users || []).push(cur);
+            });
+        } catch (e) {
+            console.warn('[exclude] other users failed', e);
+        }
+        callback(apps);
+    });
+}
+
 // Installed apps with labels. Prefers the KernelSU package API; falls back to
 // `pm list packages` (no labels, no system flag from the API) if it is
 // unavailable, so the tab is still usable on older WebUI hosts.
@@ -70,14 +150,14 @@ function _loadInstalledApps(callback) {
         // Chunks are processed on separate ticks so the "loading" indicator keeps painting/animating.
         const step = (i) => {
             if (i >= unique.length) {
-                callback(unique.map(pkg => {
+                _withOtherUsers(unique.map(pkg => {
                     const x = infoByPkg[pkg] || {};
                     return {
                         packageName: pkg,
                         appLabel: x.appLabel || pkg,
                         isSystem: x.isSystem === true
                     };
-                }));
+                }), callback);
                 return;
             }
             const chunk = unique.slice(i, i + 100);
@@ -95,7 +175,7 @@ function _loadInstalledApps(callback) {
         const toList = s => s.split('\n').map(l => l.trim()).filter(n => EXCLUDE_PKG_RE.test(n));
         const user = new Set(toList(userPart));
         const all = Array.from(new Set(toList(allPart)));
-        callback(all.map(pkg => ({ packageName: pkg, appLabel: pkg, isSystem: !user.has(pkg) })));
+        _withOtherUsers(all.map(pkg => ({ packageName: pkg, appLabel: pkg, isSystem: !user.has(pkg) })), callback);
     });
 }
 
@@ -129,6 +209,8 @@ function onExcludeTabOpened() {
                 _exclude.apps = apps.sort((a, b) =>
                     a.appLabel.localeCompare(b.appLabel, undefined, { sensitivity: 'base' }));
                 _setExcludeLoading(false);
+                _collectExcludeUsers();
+                _renderExcludeUserBar();
                 renderExcludeList();
             });
         });
@@ -139,7 +221,7 @@ function _parseExcludeList(text) {
     return String(text || '')
         .split(/\r?\n/)
         .map(l => l.replace(/#.*/, '').trim())
-        .filter(n => EXCLUDE_PKG_RE.test(n));
+        .filter(n => EXCLUDE_ENTRY_RE.test(n));
 }
 
 // Counter, pending bar and dimming - everything that depends on draft state.
@@ -148,7 +230,7 @@ function _syncExcludeChrome() {
 
     const installed = new Set(_exclude.apps.map(a => a.packageName));
     const count = _exclude.apps.length
-        ? Array.from(_exclude.set).filter(p => installed.has(p)).length
+        ? Array.from(_exclude.set).filter(p => installed.has(p.split('@')[0])).length
         : _exclude.set.size;
     document.getElementById('exclude-count').textContent = t('exclude_count', { count });
 
@@ -166,12 +248,18 @@ function _syncExcludeChrome() {
 
 function renderExcludeList() {
     const q = _exclude.query.toLowerCase();
-    _exclude.filtered = _exclude.apps.filter(a => {
-        if (_exclude.filter === 'user' && a.isSystem) return false;
-        if (_exclude.filter === 'system' && !a.isSystem) return false;
-        if (_exclude.filter === 'excluded' && !_exclude.set.has(a.packageName)) return false;
-        return !q || a.appLabel.toLowerCase().includes(q) || a.packageName.toLowerCase().includes(q);
+    // One row per instance: the owner's app and each other Android user's copy are separate rows.
+    const rows = [];
+    _exclude.apps.forEach(a => {
+        if (_exclude.filter === 'user' && a.isSystem) return;
+        if (_exclude.filter === 'system' && !a.isSystem) return;
+        if (q && !(a.appLabel.toLowerCase().includes(q) || a.packageName.toLowerCase().includes(q))) return;
+        _visibleInstances(a).forEach(inst => {
+            if (_exclude.filter === 'excluded' && !_exclude.set.has(inst.key)) return;
+            rows.push({ app: a, inst });
+        });
     });
+    _exclude.filtered = rows;
 
     _exclude.loadedCount = 0;
     _exclude.endReached = false;
@@ -192,7 +280,7 @@ function loadExcludePage() {
     if (!page.length) { _exclude.endReached = true; return; }
 
     const container = document.getElementById('exclude-list-container');
-    page.forEach(app => container.appendChild(_buildExcludeRow(app)));
+    page.forEach(r => container.appendChild(_buildExcludeRow(r.app, r.inst)));
     _exclude.loadedCount += page.length;
     if (_exclude.loadedCount >= _exclude.filtered.length) _exclude.endReached = true;
 }
@@ -202,10 +290,17 @@ function onExcludeListScroll() {
     if (c.scrollTop + c.clientHeight >= c.scrollHeight - 160) loadExcludePage();
 }
 
-function _buildExcludeRow(app) {
+// " - Island (10)" suffix for an instance in another Android user; empty for the owner (user 0).
+function _instSuffix(inst) {
+    if (inst.user === '0') return '';
+    return ' - ' + (inst.name ? inst.name + ' ' : '') + '(' + inst.user + ')';
+}
+
+function _buildExcludeRow(app, inst) {
     const row = document.createElement('div');
     row.className = 'setting-item-row toggle-row exclude-row';
     row.dataset.pkg = app.packageName;
+    row.dataset.key = inst.key;
 
     const label = document.createElement('label');
     label.className = 'exclude-label';
@@ -217,39 +312,104 @@ function _buildExcludeRow(app) {
     icon.src = 'ksu://icon/' + app.packageName;
     icon.onerror = () => { icon.style.visibility = 'hidden'; icon.onerror = null; };
 
+    const suffix = _instSuffix(inst);
     const text = document.createElement('span');
     text.className = 'exclude-text';
     const name = document.createElement('span');
     name.className = 'exclude-name';
-    name.textContent = app.appLabel;
+    name.textContent = app.appLabel + suffix;
     const pkg = document.createElement('small');
-    pkg.textContent = app.packageName;
+    pkg.textContent = app.packageName + suffix;
     text.append(name, pkg);
 
     label.append(icon, text);
 
+    const group = document.createElement('span');
+    group.className = 'exclude-cbs';
     const cb = document.createElement('input');
     cb.type = 'checkbox';
-    cb.checked = _exclude.set.has(app.packageName);
-    cb.setAttribute('aria-label', app.appLabel);
+    cb.dataset.key = inst.key;
+    cb.checked = _exclude.set.has(inst.key);
+    cb.setAttribute('aria-label', app.appLabel + suffix);
     cb.addEventListener('change', () => {
-        if (cb.checked) _exclude.set.add(app.packageName);
-        else _exclude.set.delete(app.packageName);
+        if (cb.checked) _exclude.set.add(inst.key);
+        else _exclude.set.delete(inst.key);
         // On the "Excluded" filter the row stays until the next re-render, so
         // an accidental untick can be undone in place.
         _onExcludeDraftChanged();
     });
+    group.appendChild(cb);
 
-    // Tapping the label toggles the checkbox via the wrapping row.
-    label.addEventListener('click', (e) => { e.preventDefault(); cb.click(); });
+    // Tapping the label toggles the row's checkbox.
+    label.addEventListener('click', (e) => {
+        e.preventDefault();
+        cb.click();
+    });
 
-    row.append(label, cb);
+    row.append(label, group);
     return row;
 }
 
 // ---------------------------------------------------------------------------
 // Filters / bulk actions
 // ---------------------------------------------------------------------------
+
+// ---- instances: one app can be installed for several Android users, each one is excluded on its own ----------
+function _exKey(pkg, user) { return String(user) === '0' ? pkg : pkg + '@' + user; }
+
+// Every instance of the app: the owner's (unless it only exists in a clone) and one per other user.
+function _instances(app) {
+    const out = [];
+    if (app.owner !== false) out.push({ user: '0', name: '', key: app.packageName });
+    (app.users || []).forEach(u => out.push({ user: String(u.id), name: u.name || '', key: _exKey(app.packageName, u.id) }));
+    return out;
+}
+
+// The instances the current "user" filter shows (all of them when it is on All users).
+function _visibleInstances(app) {
+    const f = _exclude.userFilter;
+    const all = _instances(app);
+    return f === 'all' ? all : all.filter(i => i.user === f);
+}
+
+// ---- per-Android-user filter ----------------------------------------------------------------------------------
+// Apps come from the owner (user 0) unless `owner === false` (installed only in a clone, see _withOtherUsers);
+// `users` lists the other users that have the app too.
+function _collectExcludeUsers() {
+    const byId = new Map();
+    _exclude.apps.forEach(a => (a.users || []).forEach(u => {
+        const id = String(u.id);
+        if (!byId.has(id) || (!byId.get(id).name && u.name)) byId.set(id, { id, name: u.name || '' });
+    }));
+    _exclude.users = Array.from(byId.values()).sort((a, b) => Number(a.id) - Number(b.id));
+    if (_exclude.userFilter !== 'all' && _exclude.userFilter !== '0' && !byId.has(_exclude.userFilter)) _exclude.userFilter = 'all';
+}
+
+function _renderExcludeUserBar() {
+    const bar = document.getElementById('exclude-user-bar');
+    if (!bar) return;
+    bar.innerHTML = '';
+    if (!_exclude.users.length) { bar.style.display = 'none'; return; }
+    const add = (id, text) => {
+        const b = document.createElement('button');
+        b.className = 'log-filter-chip' + (_exclude.userFilter === id ? ' active' : '');
+        b.dataset.user = id;
+        b.textContent = text;
+        b.addEventListener('click', () => setExcludeUserFilter(id));
+        bar.appendChild(b);
+    };
+    add('all', t('exclude_users_all'));
+    add('0', t('exclude_users_owner'));
+    _exclude.users.forEach(u => add(u.id, (u.name ? u.name + ' ' : '') + '(' + u.id + ')'));
+    bar.style.display = '';
+}
+
+function setExcludeUserFilter(id) {
+    _exclude.userFilter = String(id);
+    document.querySelectorAll('#exclude-user-bar .log-filter-chip').forEach(el =>
+        el.classList.toggle('active', el.dataset.user === _exclude.userFilter));
+    renderExcludeList();
+}
 
 function setExcludeFilter(filter) {
     _exclude.filter = filter;
@@ -271,12 +431,13 @@ function onExcludeSearchInput() {
 
 // Acts on the apps currently matching the filter + search, not the whole device.
 function excludeSelectVisible(select) {
-    _exclude.filtered.forEach(a => {
-        if (select) _exclude.set.add(a.packageName);
-        else _exclude.set.delete(a.packageName);
+    // every row currently listed (each row is one app instance in one Android user)
+    _exclude.filtered.forEach(r => {
+        if (select) _exclude.set.add(r.inst.key);
+        else _exclude.set.delete(r.inst.key);
     });
-    document.querySelectorAll('#exclude-list-container .exclude-row').forEach(row => {
-        row.querySelector('input[type="checkbox"]').checked = _exclude.set.has(row.dataset.pkg);
+    document.querySelectorAll('#exclude-list-container .exclude-row input[type="checkbox"]').forEach(cb => {
+        cb.checked = _exclude.set.has(cb.dataset.key);
     });
     _onExcludeDraftChanged();
 }
@@ -328,7 +489,7 @@ function applyExcludeChanges() {
 
     // Keep packages that are not installed right now (e.g. app uninstalled
     // temporarily) so the selection comes back with them.
-    const lines = Array.from(_exclude.set).filter(p => EXCLUDE_PKG_RE.test(p)).sort();
+    const lines = Array.from(_exclude.set).filter(p => EXCLUDE_ENTRY_RE.test(p)).sort();
     advSettings.excludeApps = _exclude.enabled;
 
     execShell(`mkdir -p ${shQuote(DATADIR)} && chmod 700 ${shQuote(DATADIR)}`, () => {

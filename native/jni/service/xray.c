@@ -2,6 +2,7 @@
  * /dev/net/tun, TUNSETIFF, hand the fd to xray via XRAY_TUN_FD, exec. */
 #include "service.h"
 #include "privdrop.h"
+#include "xray_verify.h"
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -272,6 +273,10 @@ static pid_t spawn_xray(void)
 {
     char xray[300], cfg[300], envfd[32], envasset[64];
     bin(xray, sizeof xray, "xray");
+    {   /* only the xray-core this helper was built with may run */
+        char resolved[300], why[512];
+        if (mv_xray_verify(xray, resolved, sizeof resolved, why, sizeof why) != 0) { log_msg("%s", why); return -1; }
+    }
     u_ov_path(cfg, sizeof cfg, CONFIG_NAME, DATADIR "/" CONFIG_NAME);   /* override session first */
     int tun = open_tun_retry();
     if (tun < 0) return -1;
@@ -410,8 +415,8 @@ int start_xray(void)
     log_msg("xray (tun=%s) started with pid %d", TUN_NAME, (int)g_xray);
     apply_routing_rules();
     /* upstream setting is saved with settings that force a full restart and
-     * the monitor only reacts to route events: re-pin the fwmark rule here */
-    refresh_mark_rule();
+     * the monitor only reacts to route events: re-pin the uid rule here */
+    refresh_uid_rule();
     apps_monitor_start();
     enabled_set(true);
     notify_app_state();

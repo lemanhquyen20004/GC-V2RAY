@@ -34,6 +34,10 @@ public class CoreTileService extends TileService {
     @Override
     public void onClick() {
         super.onClick();
+        if (!Terms.accepted(this)) {
+            openApp();
+            return;
+        }
         final Tile t = getQsTile();
         // Not usable yet (no root / module / service): the app sets all of that up.
         if (t != null && t.getState() == Tile.STATE_UNAVAILABLE) {

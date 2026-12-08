@@ -1,4 +1,4 @@
-name: GC V2Ray v1 - Test APK
+name: GC V2Ray - Test APK
 on:
   workflow_dispatch:
 permissions:
@@ -9,23 +9,8 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-      - name: Restore exact source dependencies from original ZIP commit
-        shell: bash
-        run: |
-          set -euo pipefail
-          restore() {
-            local path="$1" url="$2" sha="$3"
-            if [ ! -e "$path/.git" ]; then
-              mkdir -p "$path"
-              git init "$path"
-              git -C "$path" remote add origin "$url"
-            fi
-            git -C "$path" fetch --depth=1 origin "$sha"
-            git -C "$path" checkout --detach "$sha"
-            git -C "$path" submodule update --init --recursive
-          }
-          restore core/xray-core https://github.com/vincentng295/Xray-core.git db05c1cc482fa42cbeb7c0b551e8d0e101b4a73f
-          restore native/curl https://github.com/vincentng295/curl-android-build.git 2fe002cd77036dafad33a411b7b3c05f75038c67
+        with:
+          submodules: recursive
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -36,12 +21,12 @@ jobs:
           cache-dependency-path: core/xray-core/go.sum
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.9'
+          gradle-version: '9.4.1'
       - name: Prepare SDK and NDK
         shell: bash
         run: |
           set -euo pipefail
-          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0'
           ndk="${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-}}"
           test -d "$ndk/toolchains/llvm/prebuilt"
           echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
@@ -54,12 +39,12 @@ jobs:
       - name: Upload test APK for ARM64
         uses: actions/upload-artifact@v4
         with:
-          name: GC-V2Ray-v1-arm64-v8a
+          name: GC-V2Ray-test-arm64-v8a
           path: dist/*-arm64-v8a.apk
           if-no-files-found: error
       - name: Upload universal test APK
         uses: actions/upload-artifact@v4
         with:
-          name: GC-V2Ray-v1-universal
+          name: GC-V2Ray-test-universal
           path: dist/*-universal.apk
           if-no-files-found: error

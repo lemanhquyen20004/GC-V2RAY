@@ -112,7 +112,7 @@ function _extSleep(ms) {
 async function _extBuildConfig(rawUri) {
     const res = resolveXrayConfigChecked(rawUri);
     if (!res.ok) return res;
-    const text = await resolveOutboundViaSystemDns(res.config).then(injectGatewayLocalHosts).then(injectLocalDnsHost);
+    const text = await finalizeConfigDns(res.config);
     return { ok: true, text };
 }
 
@@ -403,6 +403,8 @@ function _extOvSections(ov) {
 // session's copy of the settings drops the list when it is large and keeps a count instead.
 const EXT_SETTINGS_SLIM_AT = 1000000;
 function _extSettingsText(merged) {
+    // The custom outbounds (API level 4) hold server addresses and credentials: they only go into config.v3.json.
+    if (merged.extOutbounds) { merged = Object.assign({}, merged); delete merged.extOutbounds; }
     let text = JSON.stringify(merged);
     if (text.length > EXT_SETTINGS_SLIM_AT && Array.isArray(merged.routingRules)) {
         const slim = Object.assign({}, merged, { routingRulesCount: merged.routingRules.length });
@@ -414,6 +416,14 @@ function _extSettingsText(merged) {
 
 // What session.json keeps of the overrides: the values when they are small, only counts for a big set.
 function _extOvForLog(ov) {
+    // Custom outbounds (API level 4): the name and the kind of node are kept, never the address or credentials.
+    if (ov.routing && Array.isArray(ov.routing.outbounds)) {
+        ov = Object.assign({}, ov, {
+            routing: Object.assign({}, ov.routing, {
+                outbounds: ov.routing.outbounds.map(o => ({ name: o.name, uri: String(o.uri || '').replace(/^([A-Za-z][A-Za-z0-9+.-]*:\/\/).*$/s, '$1***') }))
+            })
+        });
+    }
     const full = JSON.stringify(ov);
     if (full.length <= 65536) return ov;
     return {
@@ -437,6 +447,11 @@ function _extMergeSettings(ov) {
         if (ov.routing.domainStrategy) m.domainStrategy = ov.routing.domainStrategy;
         if (Array.isArray(ov.routing.rules)) {
             m.routingRules = ov.routing.mode === 'prepend' ? ov.routing.rules.concat(m.routingRules || []) : ov.routing.rules;
+        }
+        // API level 4: the request's own outbounds, a { name: uri } map apart from the user's saved nodes.
+        if (Array.isArray(ov.routing.outbounds) && ov.routing.outbounds.length) {
+            m.extOutbounds = {};
+            ov.routing.outbounds.forEach(o => { if (o && o.name && o.uri) m.extOutbounds[o.name] = o.uri; });
         }
     }
     return m;
@@ -516,6 +531,14 @@ async function _extHandleConnectInner(req) {
     // changes settings (overrides).
     if (_extOvSections(ov).length && req.trusted !== true) {
         warnings.push(t('ext_warn_overrides', { sections: _extOvSections(ov).join(', ') }));
+    }
+    // Custom outbounds (API level 4) carry traffic too: the same plaintext warnings as for the node itself, always shown.
+    if (ov.routing && Array.isArray(ov.routing.outbounds)) {
+        ov.routing.outbounds.forEach(o => {
+            const label = `${name} / ${o.name}`;
+            if (isPlainVlessUri(o.uri)) warnings.push(t('warn_plain_vless', { name: label }));
+            if (isPlainTrojanUri(o.uri)) warnings.push(t('warn_plain_trojan', { name: label }));
+        });
     }
     if (Array.isArray(ov.assets) && ov.assets.length && req.trusted !== true) {
         warnings.push(t('ext_warn_assets', { files: ov.assets.map(a => `${a.name} (${a.sha256 ? String(a.sha256).slice(0, 12) : '?'})`).join(', ') }));
@@ -604,10 +627,10 @@ async function _extStart(req, ov, name, excludes, configText, nodeInfo) {
         const dir = shQuote(OVERRIDE_DIR);
         const prep = await _extExec(`umask 077; rm -rf ${dir}; mkdir -p ${dir} && chmod 700 ${dir}`);
         let ok = prep.errno === 0;
-        ok = ok && await _extWrite(`${OVERRIDE_DIR}/config.v2.json`, configText);
+        ok = ok && await _extWrite(`${OVERRIDE_DIR}/config.v3.json`, configText);
         ok = ok && await _extWrite(`${OVERRIDE_DIR}/settings.base64`, utoa(_extSettingsText(merged)));
         // Who asked and for which node: read back by "Export app logs" so the export describes the session, not the user's own
-        // node / settings. Same tmpfs / cache dir as config.v2.json (which already holds the node), gone when the session ends.
+        // node / settings. Same tmpfs / cache dir as config.v3.json (which already holds the node), gone when the session ends.
         ok = ok && await _extWrite(`${OVERRIDE_DIR}/session.json`, JSON.stringify({
             rawUri: (nodeInfo && nodeInfo.rawUri) || '', nodeFromApp: !!(nodeInfo && nodeInfo.nodeFromApp),
             name, caller: req.caller || '', callerLabel: req.callerLabel || '', source: req.source || '',
@@ -687,7 +710,7 @@ async function extReconcile() {
     _extReconciling = true;
     try {
         const st = (await _extExec(`${MODDIR}/bin/xhuskydg_helper proxy_control status`)).out;
-        const hasBase = (await _extExec(`[ -s ${shQuote(OVERRIDE_DIR + '/config.v2.json')} ] && echo y`)).out === 'y';
+        const hasBase = (await _extExec(`[ -s ${shQuote(OVERRIDE_DIR + '/config.v3.json')} ] && echo y`)).out === 'y';
         if (st === 'running' && hasBase) return;
         const r = await _extCall('extAbandon');     // too young a session is left alone (its engine may be starting)
         if (r.code === 0) {

@@ -108,8 +108,8 @@ Everything for websites, VPN sellers and other apps that integrate with GC V2Ray
 **Requirements:**
 
 * JDK 17+
-* Gradle 8.7+ (8.9 recommended)
-* Android SDK (`ANDROID_HOME`, target platform `android-35`)
+* Gradle 9.4.1+ (9.4.1 recommended)
+* Android SDK (`ANDROID_HOME`, target platform `android-37.0`)
 * Android NDK (for native helpers)
 
 The Web UI assets are located at `app/src/main/assets/webroot`. The app exposes a `window.ksu`-compatible bridge (`exec`, `listPackages`, `getPackagesInfo`).

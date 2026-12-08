@@ -97,8 +97,8 @@ GC V2Ray распространяется как самостоятельное 
 **Требования:**
 
 * JDK 17+
-* Gradle 8.7+ (рекомендуется 8.9)
-* Android SDK (`ANDROID_HOME`, целевая платформа `android-35`)
+* Gradle 9.4.1+ (рекомендуется 9.4.1)
+* Android SDK (`ANDROID_HOME`, целевая платформа `android-37.0`)
 * Android NDK (для нативных помощников)
 
 Ресурсы Web UI находятся в `app/src/main/assets/webroot`. Приложение предоставляет `window.ksu`-совместимый мост (`exec`, `listPackages`, `getPackagesInfo`).

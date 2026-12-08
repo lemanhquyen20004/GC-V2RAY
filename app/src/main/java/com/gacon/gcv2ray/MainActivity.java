@@ -1,5 +1,6 @@
 package com.gacon.gcv2ray;
 
+import android.os.Build;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
@@ -219,7 +220,7 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (handleExternal(intent)) return;
+        if (!Terms.accepted(this) || handleExternal(intent)) return;
         String add = providerAdd(intent);
         if (add != null) {
             pendingProviderAdd = add;
@@ -236,24 +237,66 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         ExternalHeadless.releaseForUi();        // the hidden WebUI (external API without a screen) steps aside
-        ExternalSession.sweepStale(this);       // leftover of a session that did not survive a reboot / crash
         ApkInstaller.cleanupAsync(this);        // drops a downloaded update that is already installed
         current = this;
-        // not on recreate() / process-death restore: the same intent must not ask again
-        if (savedInstanceState == null) handleExternal(getIntent());
-        pendingLink = linkUrl(getIntent());
-        pendingProviderAdd = providerAdd(getIntent());
         // Until the WebUI reports its real surface colour, use the cached one (or the resource default).
         boolean light = !AppPrefs.isNight(this);
         bg = AppPrefs.hasChrome(this) ? AppPrefs.chromeBg(this, getColor(R.color.mv_bg)) : getColor(R.color.mv_bg);
         lightBars = AppPrefs.hasChrome(this) ? AppPrefs.chromeLight(this) : light;
         paintChrome();
         buildSetupViews();
-        if (RunMode.get(this) == null) {
-            showWelcome();          // first launch: let the user pick root / VPN
-        } else {
-            startSetup();
+        if (Build.VERSION.SDK_INT >= 33) {      // Android 16 no longer calls onBackPressed()
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::handleBack);
         }
+        final Runnable proceed = () -> {
+            ExternalSession.sweepStale(this);
+            RemoteWebService.ensure(this);
+            // Do not ask twice on an activity recreation or after a process-death restore.
+            if (savedInstanceState == null) handleExternal(getIntent());
+            pendingLink = linkUrl(getIntent());
+            pendingProviderAdd = providerAdd(getIntent());
+            if (RunMode.get(this) == null) {
+                showWelcome();          // first launch: let the user pick root / VPN
+            } else {
+                startSetup();
+            }
+        };
+        // Nothing runs (no root check, no module install, no engine) until the terms are accepted.
+        if (Terms.accepted(this)) proceed.run(); else showTerms(proceed);
+    }
+
+    /** Terms of use + disclaimer; cannot be dismissed, Decline closes the app. Full text: TERM.md (Terms.URL). */
+    private void showTerms(final Runnable onAccept) {
+        final Context dc = dialogContext();
+        TextView body = new TextView(dc);
+        body.setText(R.string.terms_body);
+        body.setTextSize(14);
+        body.setLineSpacing(0, 1.1f);
+        body.setPadding(dp(20), dp(8), dp(20), dp(8));
+        android.widget.ScrollView sv = new android.widget.ScrollView(dc);
+        sv.addView(body);
+        final AlertDialog dlg = new AlertDialog.Builder(dc)
+                .setTitle(R.string.terms_title)
+                .setView(sv)
+                .setCancelable(false)
+                .setPositiveButton(R.string.terms_agree, (d, w) -> {
+                    Terms.accept(this);
+                    onAccept.run();
+                    UpdateChecker.maybeAutoCheck(this);
+                })
+                .setNegativeButton(R.string.terms_decline, (d, w) -> finishAffinity())
+                .setNeutralButton(R.string.terms_read, null)     // listener set below: must not dismiss
+                .create();
+        dlg.show();
+        // Opens the full text in the browser and leaves the dialog up.
+        dlg.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(Terms.URL)));
+            } catch (ActivityNotFoundException e) {
+                Toast.makeText(this, Terms.URL, Toast.LENGTH_LONG).show();
+            }
+        });
     }
 
     // ------------------------------------------------------------------ appearance
@@ -336,6 +379,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         setContentView(root);
+        SystemUi.fitSystemBars(this, root);
     }
 
     private void showWelcome() {
@@ -435,7 +479,7 @@ public class MainActivity extends Activity {
         setupView.setVisibility(View.GONE);
         welcomeView.setVisibility(View.GONE);
         // One system dialog at a time: notifications first, battery optimisation after the answer.
-        if (!ProxyNotifier.askPermissionOnce(this)) BatteryOpt.askOnce(this);
+        if (!ProxyNotifier.askPermissionOnce(this) && !askLocalNetworkOnce()) BatteryOpt.askOnce(this);
     }
 
     private void configureWebView(WebView w) {
@@ -770,7 +814,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
-        UpdateChecker.maybeAutoCheck(this);
+        if (Terms.accepted(this)) UpdateChecker.maybeAutoCheck(this);
     }
 
     @Override
@@ -802,12 +846,28 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        BatteryOpt.askOnce(this);
+        if (!askLocalNetworkOnce()) BatteryOpt.askOnce(this);
+    }
+
+    /** Android 17, non-root mode only (root processes are not the app's uid). True if a prompt was shown. */
+    private boolean askLocalNetworkOnce() {
+        String permission = "android.permission.ACCESS_LOCAL_NETWORK";
+        if (android.os.Build.VERSION.SDK_INT < 37 || !RunMode.NONROOT.equals(RunMode.get(this))
+                || checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED) return false;
+        android.content.SharedPreferences sp = getSharedPreferences("local_network", MODE_PRIVATE);
+        if (sp.getBoolean("asked", false)) return false;
+        sp.edit().putBoolean("asked", true).apply();
+        requestPermissions(new String[]{permission}, 37);
+        return true;
     }
 
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
+        handleBack();
+    }
+
+    private void handleBack() {
         // The WebUI keeps one history entry per tab / modal (backnav.js): Back closes the top-most
         // modal, then goes back through the tabs. Only on the base page does the app go to the background.
         if (web != null && web.getVisibility() == View.VISIBLE && web.canGoBack()) {

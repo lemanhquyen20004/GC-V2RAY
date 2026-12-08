@@ -23,12 +23,12 @@ def genRes = layout.buildDirectory.dir("generated/module-res").get().asFile
 
 android {
     namespace 'com.gacon.gcv2ray'
-    compileSdk 35
+    compileSdk 37
 
     defaultConfig {
         applicationId 'com.gacon.gcv2ray'
         minSdk 26
-        targetSdk 34
+        targetSdk 37
         versionCode buildCode
         versionName buildName
     }

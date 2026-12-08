@@ -29,7 +29,7 @@ import java.util.zip.ZipFile;
  *
  *   files/module/bin/{xray,xhuskydg_helper}  symlinks to the native libs
  *   files/module/bin/geoip.dat, geosite.dat       copied from the APK
- *   files/data/                                   DATADIR (profiles, settings, config.v2.json)
+ *   files/data/                                   DATADIR (profiles, settings, config.v3.json)
  *   files/stubs/{run,logs,proc}                   STUB_DIR (runtime state, log pipes)
  */
 final class NonRootEnv {
@@ -161,7 +161,7 @@ final class NonRootEnv {
 
     /** True while a session owns the engine's config. */
     static boolean overrideActive(Context c) {
-        File f = new File(overrideDir(c), "config.v2.json");
+        File f = new File(overrideDir(c), "config.v3.json");
         return f.isFile() && f.length() > 0 && ExternalSession.isActive(c);
     }
 
@@ -180,7 +180,7 @@ final class NonRootEnv {
     }
 
     static File config(Context c) {
-        return pick(c, "config.v2.json");
+        return pick(c, "config.v3.json");
     }
 
     static boolean configReady(Context c) {
@@ -385,6 +385,7 @@ final class NonRootEnv {
             while ((n = in.read(b)) > 0) bo.write(b, 0, n);
             for (String line : bo.toString("UTF-8").split("\n")) {
                 String p = line.trim();
+                // "<pkg>@<user>" names an instance in another Android user: this VPN only covers the user it runs in
                 if (p.matches("^[A-Za-z0-9_.]+$") && !out.contains(p)) out.add(p);
             }
         } catch (IOException ignored) {
@@ -428,7 +429,7 @@ final class NonRootEnv {
             }
             return dst;
         } catch (JSONException e) {
-            throw new IOException("config.v2.json is not valid JSON: " + e.getMessage());
+            throw new IOException("config.v3.json is not valid JSON: " + e.getMessage());
         }
     }
 
@@ -554,7 +555,7 @@ final class NonRootEnv {
 
     /**
      * Forces the SOCKS5 inbound (tag socks-test-in) of a non-root config onto {@link #socksLoopback}, whatever the
-     * file says. That covers a config.v2.json written by an older version (fixed 127.17.1.3:50808), a
+     * file says. That covers a config.v3.json written by an older version (fixed 127.17.1.3:50808), a
      * professional-mode config written by hand, and an external session's config: none of them has to know the
      * random endpoint.
      */

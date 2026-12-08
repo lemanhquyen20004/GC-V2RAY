@@ -37,6 +37,8 @@ Sau khi chọn chế độ, dán link sub hoặc cấu hình proxy, chọn node 
 
 ## Tính năng trên nhánh main
 
+Mã nguồn tích hợp các thay đổi của Magic V2Ray v7.0, gồm hỗ trợ Android 17 và trang bộ nhớ 16 KB, định tuyến Xray theo UID riêng, điều khoản sử dụng và WebUI từ xa có đăng nhập. Có thể bật WebUI trong **Cài đặt → Mở WebUI qua mạng**. Tính năng dùng HTTP và tắt theo mặc định. [Điều khoản sử dụng](TERM.md)
+
 - **Giao diện Neon Lime** có thanh điều hướng dưới để mở nhanh Trang chủ, Định tuyến, Lưu lượng và Phát Wi-Fi.
 - **Quản lý node và link sub** theo nhóm. Bạn có thể nhập cấu hình, tải lại sub và xem dung lượng nhà cung cấp báo.
 - **Thông báo kết nối** có hai chế độ thu gọn và mở rộng. Khi bật tùy chọn hiển thị lưu lượng, tốc độ tải lên và tải xuống nằm ở dòng đầu. Dung lượng gói lấy từ lần tải link sub gần nhất có số liệu của nhà cung cấp.
@@ -75,7 +77,7 @@ python3 .github/scripts/publish-dev.py publish \
 
 ## Build từ mã nguồn
 
-Cần JDK 17 trở lên, Gradle 8.9, Android SDK Platform 35 và Build Tools 35.0.0, Android NDK, cùng phiên bản Go ghi trong `core/xray-core/go.mod`. Đặt `ANDROID_HOME` và `ANDROID_NDK_HOME` trỏ đến SDK và NDK tương ứng.
+Cần JDK 17 trở lên, Gradle 9.4.1 trở lên, Android SDK Platform `android-37.0`, Android NDK r27 trở lên, cùng phiên bản Go ghi trong `core/xray-core/go.mod`. Đặt `ANDROID_HOME` và `ANDROID_NDK_HOME` trỏ đến SDK và NDK tương ứng.
 
 ```sh
 git clone --recurse-submodules https://github.com/lemanhquyen20004/GC-V2RAY.git

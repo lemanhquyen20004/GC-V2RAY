@@ -372,6 +372,25 @@ function _getSystemDnsServers() {
     }
 }
 
+// IPs that `dnsjson` may ask for the pre-connect lookup, taken from the "DNS domain outbound" list of the DNS modal.
+// `localdns` expands to the device's own resolvers; a full DNS address (`quic+local://223.5.5.5`, `1.1.1.1:53`,
+// `[2606:4700::1111]`) contributes its IP; hostnames are skipped because dnsjson takes IPs only. An empty list behaves
+// like the default, `localdns`.
+function _getOutboundResolverServers() {
+    const raw = typeof advSettings.dnsOutboundDomain === 'string' ? advSettings.dnsOutboundDomain : '';
+    const entries = raw.split(/[\s,;]+/).map(x => x.trim()).filter(Boolean);
+    if (!entries.length) entries.push(LOCAL_DNS_HOST);
+    const out = [];
+    const add = ip => { if (ip && !out.includes(ip)) out.push(ip); };
+    entries.forEach(entry => {
+        if (_hostOf(entry).toLowerCase() === LOCAL_DNS_HOST) { _getSystemDnsServers().forEach(add); return; }
+        const host = _hostOf(entry).replace(/%.*$/, '');
+        if (!host || host === '0.0.0.0' || host === '::') return;
+        if (typeof isIpAddr === 'function' && isIpAddr(host)) add(host);
+    });
+    return out;
+}
+
 // Host part of "host", "host:port", "[v6]:port" or a URL-ish string.
 function _hostOf(v) {
     let h = String(v || '').trim();
@@ -485,7 +504,7 @@ async function resolveOutboundViaSystemDns(configStr, opts = {}) {
         const cfg = JSON.parse(configStr);
         const domains = Array.from(new Set([..._collectOutboundDomains(cfg), ..._collectDnsServerDomains(cfg)]));
         if (!domains.length) return configStr;
-        const servers = _getSystemDnsServers();
+        const servers = _getOutboundResolverServers();
         if (!servers.length) return configStr;
 
         const resolveOne = opts.cache ? _resolveDomainCached : _resolveDomainViaServers;
@@ -508,6 +527,60 @@ async function resolveOutboundViaSystemDns(configStr, opts = {}) {
         return JSON.stringify(cfg);
     } catch (e) {
         console.warn('[sysdns] resolve failed, config left unchanged', e);
+        return configStr;
+    }
+}
+
+// ===== Network-dependent parts of the config =====
+// localdns / dns-gateway.local (DNS servers of the current network), gateway.local (own addresses) and the IPs of
+// the outbound domains are pinned in dns.hosts when the config is written, so they go stale when the network
+// changes. This runs the three steps and records in the config, under "_mv2r_dyn", which names it pinned and how it
+// resolved them, so the native side can redo exactly that on a network change without the WebUI:
+//   non-root: MagicVpnService (DnsRefresh.java) then swaps xray only; root: the service daemon runs
+//   DnsRefreshMain through app_process and soft-restarts xray. Format: see DnsRefresh.java.
+const DYN_DNS_KEY = '_mv2r_dyn';
+
+// "localdns" stays a token (expanded on the native side to the current servers); other entries are literal IPs.
+function _getOutboundResolverSpec() {
+    const raw = typeof advSettings.dnsOutboundDomain === 'string' ? advSettings.dnsOutboundDomain : '';
+    const entries = raw.split(/[\s,;]+/).map(x => x.trim()).filter(Boolean);
+    if (!entries.length) entries.push(LOCAL_DNS_HOST);
+    const out = [];
+    entries.forEach(entry => {
+        const host = _hostOf(entry).replace(/%.*$/, '');
+        if (host.toLowerCase() === LOCAL_DNS_HOST) { if (!out.includes(LOCAL_DNS_HOST)) out.push(LOCAL_DNS_HOST); return; }
+        if (!host || host === '0.0.0.0' || host === '::') return;
+        if (typeof isIpAddr === 'function' && isIpAddr(host) && !out.includes(host)) out.push(host);
+    });
+    return out;
+}
+
+async function finalizeConfigDns(configStr) {
+    const hostKeys = s => { try { const c = JSON.parse(s); return Object.keys((c.dns && c.dns.hosts) || {}); } catch (e) { return []; } };
+    try {
+        const k0 = hostKeys(configStr);
+        const s1 = await resolveOutboundViaSystemDns(configStr);
+        const s2 = await injectGatewayLocalHosts(s1);
+        const k2 = hostKeys(s2);
+        const s3 = await injectLocalDnsHost(s2);
+        const k3 = hostKeys(s3);
+        const cfg = JSON.parse(s3);
+        const meta = { v: 1 };
+        const gw = k3.filter(k => k === GATEWAY_LOCAL_HOST && !k0.includes(k));
+        const ld = k3.filter(k => (k === LOCAL_DNS_HOST || k === LOCAL_DNS_HOST_DOTTED) && !k2.includes(k));
+        if (gw.length) meta.gateway = gw;
+        if (ld.length) meta.localdns = ld;
+        if (advSettings.dnsSystemResolveOutbound !== false) {
+            const servers = _getOutboundResolverSpec();
+            const domains = Array.from(new Set([..._collectOutboundDomains(cfg), ..._collectDnsServerDomains(cfg)]))
+                .filter(d => !k0.includes(d));          // a user / built-in entry always wins
+            if (servers.length && domains.length) meta.resolve = { domains, servers };
+        }
+        if (!meta.gateway && !meta.localdns && !meta.resolve) return s3;
+        cfg[DYN_DNS_KEY] = meta;
+        return JSON.stringify(cfg);
+    } catch (e) {
+        console.warn('[dyn-dns] meta failed, config left without it', e);
         return configStr;
     }
 }
@@ -569,7 +642,7 @@ function applyActiveConfig(options = {}) {
     }
     showLoading(t("toast_reload_xray"));
 
-    resolveOutboundViaSystemDns(res.config).then(injectGatewayLocalHosts).then(injectLocalDnsHost).then(finalConfig => writeFileB64(CONFIG_JSON, finalConfig, () => {
+    finalizeConfigDns(res.config).then(finalConfig => writeFileB64(CONFIG_JSON, _dropMark255Text(finalConfig), () => {
         if (sessionOn) {
             hideLoading();
             showToast(t('ext_select_deferred'), 'info');
@@ -683,21 +756,16 @@ function validateCustomConfig(text) {
     }
     if (tunIn.tag !== 'tun-in') warnings.push(t('pro_warn_tun_tag'));
 
-    // Every outbound that actually dials a socket must carry fwmark 255,
-    // otherwise its own packets are caught by the tun redirect rules and
-    // loop back into Xray instead of leaving via the real interface.
-    // (Non-root mode has no fwmark rules: the app is excluded from the VPN instead, and the
-    // marks are stripped before xray starts, so they are not required.)
+    // There is no fwmark any more: xray runs as its own uid (999909999), which the tun rules always bypass.
+    // A sockopt.mark = 255 left over from a config.v3.json would send the socket to netId 255 (no such network),
+    // so it is only warned about here and removed from the saved config.
     const dialing = outbounds.filter(o => o && o.protocol !== 'blackhole' && o.protocol !== 'dns');
-    const marked = dialing.filter(o => o.streamSettings?.sockopt?.mark === 255);
-    if (!MV_NONROOT && dialing.length && !marked.length) {
-        return { ok: false, error: t('pro_err_no_mark'), warnings };
-    }
-    if (!MV_NONROOT) dialing.forEach(o => {
-        if (o.streamSettings?.sockopt?.mark !== 255) {
+    dialing.forEach(o => {
+        if (o.streamSettings?.sockopt?.mark === 255) {
             warnings.push(t('pro_warn_mark', { tag: o.tag || o.protocol || '?' }));
         }
     });
+    _stripMark255(cfg);
 
     const socksIn = inbounds.find(i => i && i.protocol === 'socks' && i.tag === 'socks-test-in');
     if (!socksIn) warnings.push(t('pro_warn_no_socks'));
@@ -861,8 +929,16 @@ function loadState(callback) {
                         console.warn("[loadState] settings corrupt, falling back to defaults.");
                     }
                 }
-                execShell(`cat '${CONFIG_JSON}' 2>/dev/null || echo ''`, (configRaw) => {
-                    customConfigText = (configRaw || '').trim();
+                // config.v3.json missing but an older config.v2.json exists: carry it over without its fwmark 255
+                const cfgCmd = `if [ -s '${CONFIG_JSON}' ]; then echo V4; cat '${CONFIG_JSON}'; else echo V2; cat '${LEGACY_CONFIG_JSON}' 2>/dev/null; fi`;
+                execShell(cfgCmd, (configOut) => {
+                    const nl = (configOut || '').indexOf('\n');
+                    const legacy = (configOut || '').slice(0, nl < 0 ? undefined : nl).trim() === 'V2';
+                    customConfigText = (nl < 0 ? '' : configOut.slice(nl + 1)).trim();
+                    if (legacy && customConfigText) {
+                        customConfigText = _dropMark255Text(customConfigText);
+                        writeFileB64(CONFIG_JSON, customConfigText, () => {});
+                    }
                     execShell(`cat '${HOSTS_FILE}' 2>/dev/null || echo ''`, (hostsRaw) => {
                         initHostsFileIfNeeded(hostsRaw || '', (finalText) => {
                             hostsFileText = finalText;
@@ -980,7 +1056,7 @@ async function rerollSocksLoopbackUi() {
     }
     refreshSocksLoopbackUi();
     showToast(t('toast_socks_loopback_rolled'), 'success');
-    // Rebuild config.v2.json with the new endpoint; restart the engine only if it is running (it starts
+    // Rebuild config.v3.json with the new endpoint; restart the engine only if it is running (it starts
     // listening on the new endpoint then; the APK pins the inbound even if the config were stale).
     applyActiveConfig({ force: true, onlyIfRunning: true });
 }
@@ -4562,18 +4638,19 @@ async function injectGatewayLocalHosts(configStr) {
 
 // Adds `localdns` and `dns-gateway.local` -> the DNS servers of the device's current network (the same list the
 // system-resolver feature uses) to dns.hosts of a generated config. A user / built-in entry with
-// the same name wins; nothing is added when the device reports no usable server.
+// the same name wins. When the device reports no usable server the names get
+// LOCAL_DNS_NO_RESOLVER_HOSTS (["0.0.0.0", "::"]) instead of being left undefined.
 async function injectLocalDnsHost(configStr) {
     try {
-        const servers = _getSystemDnsServers();
-        if (!servers.length) return configStr;
+        const found = _getSystemDnsServers();
+        const servers = found.length ? found : LOCAL_DNS_NO_RESOLVER_HOSTS.slice();
         const cfg = JSON.parse(configStr);
         if (!cfg.dns || typeof cfg.dns !== 'object') return configStr;
         const hosts = (cfg.dns.hosts && typeof cfg.dns.hosts === 'object') ? cfg.dns.hosts : {};
         let added = 0;
         [LOCAL_DNS_HOST, LOCAL_DNS_HOST_DOTTED].forEach(name => {
             if (Object.prototype.hasOwnProperty.call(hosts, name)) return;   // user entry wins
-            hosts[name] = servers;
+            hosts[name] = servers.slice();
             added++;
         });
         if (!added) return configStr;
@@ -4677,12 +4754,19 @@ function migrateDnsSettings() {
     if (typeof advSettings.foreignDns !== 'string') {
         advSettings.foreignDns = DEFAULT_FOREIGN_DNS;
     }
+    // Settings saved by older versions have no outbound DNS: default localdns.
+    if (typeof advSettings.dnsOutboundDomain !== 'string' || !advSettings.dnsOutboundDomain.trim()) {
+        advSettings.dnsOutboundDomain = LOCAL_DNS_HOST + ", " + DEFAULT_FOREIGN_DNS;
+    }
 }
 
 const DNS_LIST_DEFS = [
     { key: 'direct',  field: 'directDns',        title: 'dns_card_direct',  desc: 'dns_card_direct_desc',  ph: 'quic+local://223.5.5.5' },
     { key: 'domains', field: 'directDnsDomains', title: 'dns_card_domains', desc: 'dns_card_domains_desc', ph: 'geosite:cn' },
     { key: 'proxy',   field: 'foreignDns',       title: 'dns_card_proxy',   desc: 'dns_card_proxy_desc',   ph: 'https://8.8.8.8/dns-query' },
+    // Servers tagged purpose:["outbound"] in the generated config (see helper.js): used only to resolve the
+    // address an outbound dials. `localdns` = the device's own resolver.
+    { key: 'outbound', field: 'dnsOutboundDomain', title: 'dns_card_outbound', desc: 'dns_card_outbound_desc', ph: 'localdns' },
 ];
 
 const _DNS_SVG = (inner) => '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + inner + '</svg>';
@@ -4706,7 +4790,8 @@ function updateDnsSummary() {
     el.textContent = t('dns_summary', {
         direct: parseDnsEntries(advSettings.directDns).length,
         domains: parseDnsEntries(advSettings.directDnsDomains).length,
-        proxy: parseDnsEntries(advSettings.foreignDns).length
+        proxy: parseDnsEntries(advSettings.foreignDns).length,
+        outbound: parseDnsEntries(advSettings.dnsOutboundDomain).length
     });
 }
 
@@ -4750,6 +4835,7 @@ function saveDnsModal() {
         if (c && c.bulk) dnsDraft[d.key] = parseDnsEntries(c.textarea.value);
         advSettings[d.field] = dnsDraft[d.key].join(', ');
     });
+    if (!advSettings.dnsOutboundDomain.trim()) advSettings.dnsOutboundDomain = LOCAL_DNS_HOST + ", " + DEFAULT_FOREIGN_DNS;
     updateDnsSummary();
     closeDnsModal();
     showToast(t('toast_dns_staged'), 'success');
@@ -5713,7 +5799,8 @@ function saveRoutingRule() {
 // "process": ["10001", ..., "-1"] when config.json is generated.
 
 const RULE_PROCESS_UNKNOWN = '__unknown_apps__';
-const RULE_PROCESS_TOKEN_RE = /^[A-Za-z0-9_.]+$/;
+// "<pkg>" = the app of the owner, "<pkg>@<user>" = its instance in another Android user (resolved to user*100000+appId).
+const RULE_PROCESS_TOKEN_RE = /^[A-Za-z0-9_.]+(@[0-9]+)?$/;
 
 // Splits on commas / whitespace, maps -1 and __unknown_app__ to the canonical
 // token, drops duplicates. `invalid` lists entries that are not package names.
@@ -5771,7 +5858,8 @@ function closeProcessPicker() {
 // drops the apps that were unticked, appends the newly ticked ones.
 function confirmProcessPicker() {
     const input = document.getElementById('rule-process');
-    const installed = new Set(_procPick.apps.map(a => a.packageName));
+    const installed = new Set();
+    _procPick.apps.forEach(a => _instances(a).forEach(i => installed.add(i.key)));
     const out = [];
     _normalizeProcessInput(input.value).tokens.forEach(x => {
         if (x === RULE_PROCESS_UNKNOWN || !installed.has(x) || _procPick.set.has(x)) out.push(x);
@@ -5799,12 +5887,18 @@ function onProcessPickerSearch() {
 
 function renderProcessPicker() {
     const q = _procPick.query.toLowerCase();
-    _procPick.filtered = _procPick.apps.filter(a => {
-        if (_procPick.filter === 'user' && a.isSystem) return false;
-        if (_procPick.filter === 'system' && !a.isSystem) return false;
-        if (_procPick.filter === 'picked' && !_procPick.set.has(a.packageName)) return false;
-        return !q || a.appLabel.toLowerCase().includes(q) || a.packageName.toLowerCase().includes(q);
+    // one row per instance: the owner's app and each other Android user's copy are listed separately
+    const rows = [];
+    _procPick.apps.forEach(a => {
+        if (_procPick.filter === 'user' && a.isSystem) return;
+        if (_procPick.filter === 'system' && !a.isSystem) return;
+        if (q && !(a.appLabel.toLowerCase().includes(q) || a.packageName.toLowerCase().includes(q))) return;
+        _instances(a).forEach(inst => {
+            if (_procPick.filter === 'picked' && !_procPick.set.has(inst.key)) return;
+            rows.push({ app: a, inst });
+        });
     });
+    _procPick.filtered = rows;
     _procPick.loadedCount = 0;
     _procPick.endReached = false;
     const box = document.getElementById('process-picker-list');
@@ -5820,7 +5914,7 @@ function loadProcessPickerPage() {
     const page = _procPick.filtered.slice(_procPick.loadedCount, _procPick.loadedCount + EXCLUDE_PAGE_SIZE);
     if (!page.length) { _procPick.endReached = true; return; }
     const box = document.getElementById('process-picker-list');
-    page.forEach(app => box.appendChild(_buildProcessPickerRow(app)));
+    page.forEach(r => box.appendChild(_buildProcessPickerRow(r.app, r.inst)));
     _procPick.loadedCount += page.length;
     if (_procPick.loadedCount >= _procPick.filtered.length) _procPick.endReached = true;
 }
@@ -5830,10 +5924,11 @@ function onProcessPickerScroll() {
     if (c.scrollTop + c.clientHeight >= c.scrollHeight - 160) loadProcessPickerPage();
 }
 
-function _buildProcessPickerRow(app) {
+function _buildProcessPickerRow(app, inst) {
     const row = document.createElement('div');
     row.className = 'setting-item-row toggle-row exclude-row';
 
+    const suffix = typeof _instSuffix === 'function' ? _instSuffix(inst) : '';
     const label = document.createElement('label');
     label.className = 'exclude-label';
     const icon = document.createElement('img');
@@ -5846,19 +5941,19 @@ function _buildProcessPickerRow(app) {
     text.className = 'exclude-text';
     const name = document.createElement('span');
     name.className = 'exclude-name';
-    name.textContent = app.appLabel;
+    name.textContent = app.appLabel + suffix;
     const pkg = document.createElement('small');
-    pkg.textContent = app.packageName;
+    pkg.textContent = app.packageName + suffix;
     text.append(name, pkg);
     label.append(icon, text);
 
     const cb = document.createElement('input');
     cb.type = 'checkbox';
-    cb.checked = _procPick.set.has(app.packageName);
-    cb.setAttribute('aria-label', app.appLabel);
+    cb.checked = _procPick.set.has(inst.key);
+    cb.setAttribute('aria-label', app.appLabel + suffix);
     cb.addEventListener('change', () => {
-        if (cb.checked) _procPick.set.add(app.packageName);
-        else _procPick.set.delete(app.packageName);
+        if (cb.checked) _procPick.set.add(inst.key);
+        else _procPick.set.delete(inst.key);
     });
     label.addEventListener('click', (e) => { e.preventDefault(); cb.click(); });
 
@@ -6221,6 +6316,24 @@ function _releaseTestSlot(slot) {
     else _nodeTestSlotBusy[slot] = false;
 }
 
+// config.v3.json has no fwmark: xray bypasses the tun by its uid. Removes every sockopt.mark === 255 (what config.v3.json
+// required on each outbound) from an object, returns how many.
+function _stripMark255(o) {
+    if (Array.isArray(o)) return o.reduce((n, x) => n + _stripMark255(x), 0);
+    if (!o || typeof o !== 'object') return 0;
+    let n = 0;
+    if (o.sockopt && typeof o.sockopt === 'object' && o.sockopt.mark === 255) { delete o.sockopt.mark; n++; }
+    Object.keys(o).forEach(k => { n += _stripMark255(o[k]); });
+    return n;
+}
+// Same on a JSON text; the text is returned untouched when there is nothing to remove or it is not JSON.
+function _dropMark255Text(text) {
+    try {
+        const o = JSON.parse(text);
+        return _stripMark255(o) ? JSON.stringify(o, null, 2) : text;
+    } catch (e) { return text; }
+}
+
 // Non-root: a process without CAP_NET_ADMIN cannot set SO_MARK (EPERM on every dial), and the
 // marks are meaningless there anyway (the app is outside the VPN), so probes drop them.
 function _stripSockoptMarks(o) {
@@ -6380,7 +6493,7 @@ function _buildProbeScript(tmpFile, configB64, innerCmd, settleSec = 1) {
         else
             export XRAY_LOCATION_ASSET=${shQuote(MODDIR + '/bin')}
         fi
-        ${MODDIR}/bin/xray run -c ${shQuote(tmpFile)} >/dev/null 2>&1 &
+        ${MV_NONROOT ? '' : MODDIR + '/bin/xhuskydg_helper runas '}${MODDIR}/bin/xray run -c ${shQuote(tmpFile)} >/dev/null 2>&1 &
         XPID=$!
         ${settleSec > 0 ? `sleep ${settleSec}` : ''}
         ${innerCmd}
@@ -6407,7 +6520,7 @@ async function _startProbeXray(tmpFile, configB64) {
         else
             export XRAY_LOCATION_ASSET=${shQuote(MODDIR + '/bin')}
         fi
-        ${MODDIR}/bin/xray run -c ${shQuote(tmpFile)} >/dev/null 2>&1 &
+        ${MV_NONROOT ? '' : MODDIR + '/bin/xhuskydg_helper runas '}${MODDIR}/bin/xray run -c ${shQuote(tmpFile)} >/dev/null 2>&1 &
         XPID=$!
         ( sleep ${PROBE_XRAY_TTL_S}
           grep -qa ${shQuote(tmpFile)} /proc/$XPID/cmdline 2>/dev/null && kill -9 $XPID 2>/dev/null

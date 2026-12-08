@@ -6,7 +6,8 @@ const DATADIR = MV_NONROOT ? ksu.datadir() : "/data/adb/magic_v2ray";
 const PROFILES_FILE = `${DATADIR}/profiles.base64`;
 const SETTINGS_FILE = `${DATADIR}/settings.base64`;
 const ACTIVE_FILE = `${DATADIR}/active_config.txt`;
-const CONFIG_JSON = `${DATADIR}/config.v2.json`;
+const CONFIG_JSON = `${DATADIR}/config.v3.json`;
+const LEGACY_CONFIG_JSON = `${DATADIR}/config.v2.json`;   // before v3: carried over once, minus sockopt.mark 255
 const IP_HUNT_FILE = `${DATADIR}/ip_hunt.list`;
 // User-managed geo databases (geoip.dat, geosite.dat, extra *.dat for "ext:"). The engine reads this directory
 // through XRAY_LOCATION_ASSET; anything xray is run for by hand (node probes) must point at it too.
@@ -68,7 +69,7 @@ const EXCLUDE_LIST_FILE = `${DATADIR}/excludelist.txt`;
 // settings, exclude list, bypass interfaces and hosts live in OVERRIDE_DIR (root: tmpfs under /dev, gone at reboot;
 // non-root: the cache dir), which the engine reads INSTEAD of the user's file of the same name while the session runs.
 // The user's own files are only read, so ending the session just deletes OVERRIDE_DIR.
-const OVERRIDE_DIR = MV_NONROOT ? ksu.overrideDir() : "/mnt/runtime/magicv2ray/run/override";
+const OVERRIDE_DIR = MV_NONROOT ? (typeof ksu.overrideDir === 'function' ? ksu.overrideDir() : DATADIR + "/../override") : "/mnt/runtime/magicv2ray/run/override";
 // Default User-Agent sent when fetching subscription links, so hosts that
 // gate content on the client (e.g. v2rayNG-only subs) still respond.
 // Per-subscription override lives in profiles[category].useragent.
@@ -100,6 +101,10 @@ const GATEWAY_LOCAL_HOST = "gateway.local";
 const LOCAL_DNS_HOST = "localdns";
 // Same list under a name with a dot, for clients that reject single-label host names.
 const LOCAL_DNS_HOST_DOTTED = "dns-gateway.local";
+// What dns.hosts["localdns"] holds when the device reports no resolver at all: "#3" is Xray's "fail this name
+// at once" entry (the rcode follows the hash; 3 = NXDOMAIN), so a DNS server that is written as the name localdns
+// fails immediately instead of being dialled at an address that is never reachable, and nothing leaks to an upstream DNS.
+const LOCAL_DNS_NO_RESOLVER_HOSTS = ["#3"];
 const EXPOSE_SOCKS_PORT_MIN = 1024;
 const EXPOSE_SOCKS_PORT_MAX = 65535;
 const STUB_DIR = MV_NONROOT ? ksu.stubdir() : "/mnt/runtime/magicv2ray";
@@ -156,7 +161,7 @@ let advSettings = {
     // interface list (see applyBypassIfaceForm in main.js).
     bypassVpnService: true,
     // Network tab, "Upstream network interface". The interface Xray's own
-    // egress (fwmark 255) is pinned to by service.sh (apply_mark_rule).
+    // egress is pinned to (uid 999909999 -> that interface's table, see iface.c apply_uid_rule).
     // "auto" (default) = follow the system's default network and re-pin on
     // every handover; anything else is an interface name such as wlan0 or
     // rmnet_data0. If the named interface is not up, service.sh falls back
@@ -207,11 +212,14 @@ let advSettings = {
     dnsServeExpiredTTL: 0,
     dnsDisableFallback: false,
     dnsDisableFallbackIfMatch: false,
-    dnsParallelQuery: true, // speed up DNS (Xray's own default is false)
+    dnsParallelQuery: false,
     dnsUseSystemHosts: false,
     // Resolve the outbound server's domain with the device's DNS before connecting and pin the
     // result in dns.hosts (see resolveOutboundViaSystemDns() in main.js). Default ON.
     dnsSystemResolveOutbound: true,
+    // DNS used for that lookup: comma-separated IPs; the word "localdns" stands for the device's own
+    // resolver (ksu.getSystemDnsServers). Default: localdns.
+    dnsOutboundDomain: "localdns, https://one.one.one.one/dns-query, https://dns.google/dns-query",
     localDns: false,
     fakeDnsLocal: false,
     // Professional mode: when true, config.json is taken verbatim from
@@ -415,7 +423,7 @@ const TRAFFIC_SETTINGS_DEFAULTS = Object.freeze(
 
 // Starting point offered by the "Load template" button in professional mode.
 // Mirrors the skeleton convert_uri_to_xray_json() produces, so a user can
-// edit rather than invent: fwmark 255 on every dialing outbound, the tun-in
+// edit rather than invent: the tun-in
 // inbound bound to xraytun0, and the socks-test-in inbound the latency/IP
 // test buttons dial into.
 const customConfigTemplate = () => `{
@@ -461,14 +469,14 @@ const customConfigTemplate = () => `{
         "network": "tcp",
         "security": "tls",
         "tlsSettings": { "serverName": "example.com" },
-        "sockopt": { "mark": 255, "dialerProxy": "direct" }
+        "sockopt": { "dialerProxy": "direct" }
       }
     },
     {
       "tag": "direct",
       "protocol": "freedom",
       "streamSettings": {
-        "sockopt": { "mark": 255, "domainStrategy": "UseIP" }
+        "sockopt": { "domainStrategy": "UseIP" }
       }
     },
     {

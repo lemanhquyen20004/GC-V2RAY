@@ -97,8 +97,8 @@ GC V2Ray 以独立的 Android 应用（`.apk`）形式发布，同时也可作�
 **环境要求：**
 
 * JDK 17+
-* Gradle 8.7+（推荐 8.9）
-* Android SDK（`ANDROID_HOME`，目标平台 `android-35`）
+* Gradle 9.4.1+（推荐 9.4.1）
+* Android SDK（`ANDROID_HOME`，目标平台 `android-37.0`）
 * Android NDK（用于原生辅助组件）
 
 Web UI 资源位于 `app/src/main/assets/webroot`。应用提供了兼容 `window.ksu` 的桥接接口（`exec`、`listPackages`、`getPackagesInfo`）。

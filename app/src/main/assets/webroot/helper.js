@@ -306,8 +306,8 @@ function serializeHostsFile(entries) {
 }
 
 const LEGACY_DNS = [
-    "https://1.1.1.1/dns-query", // DoH DNS for Cloudflare
-    "https://8.8.8.8/dns-query", // DoH DNS for Google
+    "https://one.one.one.one/dns-query", // DoH DNS for Cloudflare
+    "https://dns.google/dns-query", // DoH DNS for Google
 ]
 
 // FakeDNS address pools. The IPv6 pool is only added when IPv6 is enabled
@@ -571,7 +571,6 @@ function convert_chain_hops_to_xray_json(hops, optional_settings, is_nonroot = f
         o.tag = (i === last) ? "proxy" : "proxy-hop" + (i + 1);
         o.streamSettings = o.streamSettings || {};
         o.streamSettings.sockopt = o.streamSettings.sockopt || {};
-        o.streamSettings.sockopt.mark = 255;
         // Hop 1 dials the internet directly; hop k dials through hop k-1.
         o.streamSettings.sockopt.dialerProxy = (i === 0) ? "direct" : outs[i - 1].tag;
     });
@@ -628,37 +627,78 @@ const ROUTING_BUILTIN_TAGS = ["proxy", "direct", "block"];
 // the ksu bridge (getPackagesInfo returns {packageName, uid, ...}).
 const ROUTING_PROCESS_UNKNOWN = "__unknown_apps__";
 
+// "<pkg>@<user>" = the instance of an app in another Android user (work profile 10, Secure Folder 150, Dual apps
+// 999 ...). Its uid is user * 100000 + appId, and the appId is the same in every user, so it is derived from the
+// owner's uid (getPackagesInfo -> e.g. 10234 -> 1010234 for user 10). An app that exists only in the clone has no
+// owner uid: its real uid, read by UsersMain, comes from the cache the Exclude / process pickers fill.
+const USER_UID_CACHE_KEY = 'mv_user_uid_cache';
+const ANDROID_PER_USER_RANGE = 100000;
+
+function _userUidCacheLoad() {
+    try {
+        if (window.__mvUserUids) return window.__mvUserUids;
+        let o = {};
+        try { o = JSON.parse(localStorage.getItem(USER_UID_CACHE_KEY) || '{}') || {}; } catch (e) { o = {}; }
+        window.__mvUserUids = o;
+        return o;
+    } catch (e) { return {}; }
+}
+
+// token "pkg@user" -> uid (number), remembered across sessions.
+function rememberUserUid(token, uid) {
+    if (!/^[A-Za-z0-9_.]+@[0-9]+$/.test(token) || !Number.isInteger(uid) || uid < 0) return;
+    const c = _userUidCacheLoad();
+    if (c[token] === uid) return;
+    c[token] = uid;
+    try { localStorage.setItem(USER_UID_CACHE_KEY, JSON.stringify(c)); } catch (e) { /* in-memory only */ }
+}
+
 function _resolveProcessUids(tokens) {
     const out = [];
-    const pkgs = [];
+    const plain = [];         // "<pkg>": the owner's app
+    const inst = [];          // "<pkg>@<user>": [{ tk, pkg, user }]
     let unknown = false;
     tokens.forEach(tk => {
-        if (tk === ROUTING_PROCESS_UNKNOWN || tk === "__unknown_app__" || tk === "-1") unknown = true;
-        else if (/^\d+$/.test(tk)) out.push(tk);
-        else pkgs.push(tk);
+        if (tk === ROUTING_PROCESS_UNKNOWN || tk === "__unknown_app__" || tk === "-1") { unknown = true; return; }
+        if (/^\d+$/.test(tk)) { out.push(tk); return; }
+        const m = /^([A-Za-z0-9_.]+)@([0-9]+)$/.exec(tk);
+        if (m) inst.push({ tk, pkg: m[1], user: parseInt(m[2], 10) });
+        else plain.push(tk);
     });
-    if (pkgs.length) {
+    const wanted = Array.from(new Set(plain.concat(inst.map(i => i.pkg))));
+    if (wanted.length) {
         const uidByPkg = {};
         try {
             const api = (typeof window !== 'undefined') ? window.ksu : null;
             if (api && typeof api.getPackagesInfo === 'function') {
-                let infos = api.getPackagesInfo(JSON.stringify(pkgs));
+                let infos = api.getPackagesInfo(JSON.stringify(wanted));
                 if (typeof infos === 'string') infos = JSON.parse(infos);
                 if (Array.isArray(infos)) infos.forEach(x => {
                     if (x && x.packageName && Number.isInteger(x.uid)) uidByPkg[x.packageName] = x.uid;
                 });
             }
         } catch (e) { /* unresolved packages are skipped below */ }
-        pkgs.forEach(p => { if (Object.prototype.hasOwnProperty.call(uidByPkg, p)) out.push(String(uidByPkg[p])); });
+        const has = p => Object.prototype.hasOwnProperty.call(uidByPkg, p);
+        plain.forEach(p => { if (has(p)) out.push(String(uidByPkg[p])); });
+        const cache = _userUidCacheLoad();
+        inst.forEach(i => {
+            if (has(i.pkg)) {
+                // same appId in every user: uid = user * 100000 + appId ("@0" = the owner's own uid)
+                out.push(String(i.user * ANDROID_PER_USER_RANGE + (uidByPkg[i.pkg] % ANDROID_PER_USER_RANGE)));
+            } else if (i.user !== 0 && Number.isInteger(cache[i.tk])) {
+                out.push(String(cache[i.tk]));                    // clone-only app: uid read by UsersMain
+            }
+        });
     }
     if (unknown) out.push("-1");          // always last
     return Array.from(new Set(out));
 }
 
-function _buildCustomRoutingRules(routingRules, nodeTagByRemark, balancerTagById) {
+function _buildCustomRoutingRules(routingRules, nodeTagByRemark, balancerTagById, extTagByName) {
     if (!Array.isArray(routingRules)) return [];
     nodeTagByRemark = nodeTagByRemark || {};
     balancerTagById = balancerTagById || {};
+    extTagByName = extTagByName || {};
 
     const splitCsv = v => (typeof v === 'string' ? v : '')
         .split(',')
@@ -671,7 +711,12 @@ function _buildCustomRoutingRules(routingRules, nodeTagByRemark, balancerTagById
             const wanted = r.outboundTag || "proxy";
             let outTag;
             let balancerTag = null;
-            if (ROUTING_BUILTIN_TAGS.includes(wanted)) {
+            if (r.ext === true) {
+                // A custom outbound of an external session (API level 4): its own namespace, never a user node / group.
+                const name = wanted.indexOf(EXT_OUTBOUND_PREFIX) === 0 ? wanted.slice(EXT_OUTBOUND_PREFIX.length) : '';
+                if (!Object.prototype.hasOwnProperty.call(extTagByName, name)) return null;
+                outTag = extTagByName[name];
+            } else if (ROUTING_BUILTIN_TAGS.includes(wanted)) {
                 outTag = wanted;
             } else if (wanted.indexOf(POLICY_GROUP_PREFIX) === 0) {
                 // Policy group -> routing.balancers. A group that is empty or
@@ -760,6 +805,55 @@ function _buildRuleNodeOutbounds(settings) {
             result.tagByRemark[remark] = tag;
         } catch (e) {
             // Unparseable node: leave it unresolved (its rules get dropped).
+        }
+    });
+
+    return result;
+}
+
+// ===== Custom outbounds of an external session (API level 4) =====
+//
+// `settings.extOutbounds` is a { name: rawUri } map that only an external session sets (overrides.routing.outbounds,
+// see external.js). The nodes are the request's own: they have nothing to do with the user's saved nodes, which they can
+// neither reference nor clash with. A rule targets one with `ext: true` and outboundTag "ext:<name>". Only outbounds that
+// an enabled rule uses are built (an unused one costs nothing in the config). Tags: `ext:<name>` (exit hop) and
+// `ext:<name>-hop<k>` (earlier hops of a chain). Returns { outbounds, tagByName }.
+const EXT_OUTBOUND_PREFIX = "ext:";
+
+function _buildExtRuleOutbounds(settings) {
+    const result = { outbounds: [], tagByName: {} };
+    const uris = settings && settings.extOutbounds;
+    if (!uris || typeof uris !== 'object' || !Array.isArray(settings.routingRules)) return result;
+
+    const inner = Object.assign({}, settings, { routingRules: [], routeNodeUris: null, policyGroupsResolved: null, extOutbounds: null, activeGroupId: null });
+
+    settings.routingRules.forEach(r => {
+        if (!r || r.enabled === false || r.ext !== true) return;
+        const wanted = String(r.outboundTag || '');
+        if (wanted.indexOf(EXT_OUTBOUND_PREFIX) !== 0) return;
+        const name = wanted.slice(EXT_OUTBOUND_PREFIX.length);
+        if (Object.prototype.hasOwnProperty.call(result.tagByName, name)) return;
+        if (!Object.prototype.hasOwnProperty.call(uris, name)) return;
+
+        const tag = EXT_OUTBOUND_PREFIX + name;
+        const rawUri = String(uris[name] || '').trim();
+        if (!rawUri) return;
+
+        try {
+            let outs;
+            if (/^chain:\/\//i.test(rawUri)) {
+                outs = _chainTaggedOutbounds(rawUri, tag, k => tag + "-hop" + (k + 1), inner);
+                if (!outs) return;
+            } else {
+                const cfg = JSON.parse(convert_uri_to_xray_json(rawUri, inner));
+                if (cfg.error || !Array.isArray(cfg.outbounds) || !cfg.outbounds[0]) return;
+                cfg.outbounds[0].tag = tag;
+                outs = [cfg.outbounds[0]];
+            }
+            result.outbounds.push(...outs);
+            result.tagByName[name] = tag;
+        } catch (e) {
+            // Unparseable outbound: unresolved, so the rules that use it are dropped.
         }
     });
 
@@ -1012,6 +1106,45 @@ function _dnsServerRouteTarget(addr) {
     return isIpAddr(host) ? { ip: host } : { domain: host };
 }
 
+// "DNS domain outbound" (DNS modal, settings.dnsOutboundDomain, default "localdns"): dns.servers entries that
+// carry purpose: ["outbound"], so Xray uses them ONLY to resolve the address an outbound is about to dial
+// (the proxy server's own domain, dialerProxy targets, sockopt.domainStrategy) and never for apps' queries.
+// Entries are used as typed ("localdns" stays "localdns": its addresses come from dns.hosts, the device's
+// resolvers or 0.0.0.0 and :: when none was found). Each server gets tag "outbound-dns-N", which is the
+// inboundTag of its own upstream queries, so _buildOutboundDnsRoutingRules() can send them all "direct".
+// "fakedns" is dropped: a FakeIP cannot be dialed, and the core rejects it together with purpose outbound.
+// An empty list means the default, localdns.
+function _buildOutboundDnsServers(settings) {
+    let list = splitDnsList(settings && settings.dnsOutboundDomain);
+    if (!list.length) list = ["localdns"];
+    const seen = new Set();
+    const servers = [];
+    list.forEach(entry => {
+        if (entry.toLowerCase() === "fakedns" || seen.has(entry)) return;
+        seen.add(entry);
+        const id = "outbound-dns-" + (servers.length + 1);
+        servers.push({
+            id: id,
+            tag: id,
+            address: entry,
+            purpose: ["outbound"],
+            timeoutMs: 3000,
+            skipFallback: true
+        });
+    });
+    return servers;
+}
+
+// "outbound-dns-N" -> "direct": the outbound-resolve servers must work before the tunnel is usable and must never
+// loop back into it. Not tied to hijack or Local DNS mode: the servers exist in every mode.
+function _buildOutboundDnsRoutingRules(settings) {
+    return _buildOutboundDnsServers(settings).map(s => ({
+        "type": "field",
+        "inboundTag": [s.tag],
+        "outboundTag": "direct"
+    }));
+}
+
 // Builds one "field" routing rule per configured DNS upstream so that the
 // DNS module's own upstream queries are split the same way the resolution
 // itself already is: directDns always goes direct, foreignDns (Proxy DNS)
@@ -1019,8 +1152,6 @@ function _dnsServerRouteTarget(addr) {
 // choice. Only meaningful in "Local DNS" (structured) mode, since legacy
 // mode has no domestic/foreign distinction to preserve.
 function _buildDnsUpstreamRoutingRules(settings) {
-    if (!settings || !settings.localDns) return [];
-
     const rules = [];
     const pushRule = (addr, outboundTag) => {
         const target = _dnsServerRouteTarget(addr);
@@ -1032,6 +1163,8 @@ function _buildDnsUpstreamRoutingRules(settings) {
             ...(target.ip ? { "ip": [target.ip] } : { "domain": [target.domain] })
         });
     };
+
+    if (!settings || !settings.localDns) return rules;
 
     splitDnsList(settings.directDns).forEach(addr => pushRule(addr, "direct"));
 
@@ -1094,8 +1227,9 @@ function convert_uri_to_xray_json(uri, optional_settings, is_nonroot = false) {
         dnsServeExpiredTTL: 0,
         dnsDisableFallback: false,
         dnsDisableFallbackIfMatch: false,
-        dnsParallelQuery: true,
+        dnsParallelQuery: false,
         dnsUseSystemHosts: false,
+        dnsOutboundDomain: "localdns, https://one.one.one.one/dns-query, https://dns.google/dns-query",
         localDns: false,
         fakeDnsLocal: false,
         domainStrategy: "AsIs",
@@ -1111,8 +1245,8 @@ function convert_uri_to_xray_json(uri, optional_settings, is_nonroot = false) {
 
     // Built-in "no proxy" node (freedom://…): xray-core is used purely as a
     // router. The `proxy` outbound is a freedom outbound, so both `proxy` and
-    // `direct` egress on the underlying network; mark 255 keeps its own
-    // sockets out of the tun redirect, exactly like the real `direct`
+    // `direct` egress on the underlying network; xray itself runs as the
+    // bypassed uid (no sockopt.mark needed), exactly like the real `direct`
     // outbound built further down.
     const isDirectOnly = /^freedom:\/\//i.test(uri);
 
@@ -1123,7 +1257,6 @@ function convert_uri_to_xray_json(uri, optional_settings, is_nonroot = false) {
                 protocol: "freedom",
                 streamSettings: {
                     sockopt: {
-                        mark: 255,
                         "domainStrategy": "UseIP",
                         "happyEyeballs": { ...FREEDOM_HAPPY_EYEBALLS }
                     }
@@ -1153,7 +1286,7 @@ function convert_uri_to_xray_json(uri, optional_settings, is_nonroot = false) {
                 streamSettings: {
                     network: c.net || "tcp",
                     security: c.tls || "none",
-                    sockopt: { mark: 255, "dialerProxy": "direct" }
+                    sockopt: { "dialerProxy": "direct" }
                 }
             };
 
@@ -1250,7 +1383,7 @@ function convert_uri_to_xray_json(uri, optional_settings, is_nonroot = false) {
                 streamSettings: { 
                     network: net, 
                     security: sec,
-                    sockopt: { mark: 255, "dialerProxy": "direct" }
+                    sockopt: { "dialerProxy": "direct" }
                 }
             };
 
@@ -1414,7 +1547,7 @@ function convert_uri_to_xray_json(uri, optional_settings, is_nonroot = false) {
                 },
                 streamSettings: {
                     network: "tcp",
-                    sockopt: { mark: 255, "dialerProxy": "direct" }
+                    sockopt: { "dialerProxy": "direct" }
                 }
             };
 
@@ -1580,7 +1713,7 @@ function convert_uri_to_xray_json(uri, optional_settings, is_nonroot = false) {
                     address: p.get('address') ? p.get('address').split(',') : ["10.0.0.2/32"]
                 },
                 streamSettings: {
-                    sockopt: { mark: 255, "dialerProxy": "direct" }
+                    sockopt: { "dialerProxy": "direct" }
                 }
             };
             if (p.get('reserved')) {
@@ -1643,7 +1776,7 @@ function convert_uri_to_xray_json(uri, optional_settings, is_nonroot = false) {
                     security: "tls",
                     tlsSettings: hyTlsSettings,
                     hysteriaSettings: hySettings,
-                    sockopt: { mark: 255, "dialerProxy": "direct" }
+                    sockopt: { "dialerProxy": "direct" }
                 }
             };
 
@@ -1758,7 +1891,7 @@ function convert_uri_to_xray_json(uri, optional_settings, is_nonroot = false) {
                     security: "tls",
                     tlsSettings: mqTls,
                     masqueSettings,
-                    sockopt: { mark: 255, "dialerProxy": "direct" }
+                    sockopt: { "dialerProxy": "direct" }
                 }
             };
         }
@@ -1782,7 +1915,7 @@ function convert_uri_to_xray_json(uri, optional_settings, is_nonroot = false) {
                 },
                 streamSettings: {
                     network: "tcp",
-                    sockopt: { mark: 255, "dialerProxy": "direct" }
+                    sockopt: { "dialerProxy": "direct" }
                 }
             };
         }
@@ -1805,7 +1938,7 @@ function convert_uri_to_xray_json(uri, optional_settings, is_nonroot = false) {
                 streamSettings: {
                     network: "tcp",
                     security: u.protocol === 'https:' ? "tls" : "none",
-                    sockopt: { mark: 255, "dialerProxy": "direct" }
+                    sockopt: { "dialerProxy": "direct" }
                 }
             };
             if (u.protocol === 'https:') {
@@ -1960,6 +2093,11 @@ function convert_uri_to_xray_json(uri, optional_settings, is_nonroot = false) {
         }
     }
 
+    // Outbound-resolve servers (purpose: ["outbound"]) in both modes, right behind the FakeDNS entry. Scoped to
+    // that purpose, they never answer apps' queries.
+    const fakeLead = (dnsServers[0] && typeof dnsServers[0] === "object" && dnsServers[0].address === "fakedns") ? 1 : 0;
+    dnsServers.splice(fakeLead, 0, ..._buildOutboundDnsServers(settings));
+
     // routing.domainStrategy: honor an explicit Xray strategy from the Routing
     // tab; any other value (missing, corrupted, or the removed "auto" saved by
     // older versions) falls back to "AsIs".
@@ -1970,6 +2108,8 @@ function convert_uri_to_xray_json(uri, optional_settings, is_nonroot = false) {
 
     // Extra outbounds for rules that target a saved node by remark.
     const ruleNodes = _buildRuleNodeOutbounds(settings);
+    // Custom outbounds an external session defined for its own rules (independent of the user's nodes).
+    const extOuts = _buildExtRuleOutbounds(settings);
     // Policy groups (routing.balancers) used by rules.
     const policyGroups = _buildPolicyGroupOutbounds(settings);
 
@@ -2036,7 +2176,6 @@ function convert_uri_to_xray_json(uri, optional_settings, is_nonroot = false) {
                 "tag": "direct",
                 "streamSettings": {
                     "sockopt": { 
-                        mark: 255,
                         "domainStrategy": "UseIP",
                         "happyEyeballs": { ...FREEDOM_HAPPY_EYEBALLS }
                     }
@@ -2051,6 +2190,7 @@ function convert_uri_to_xray_json(uri, optional_settings, is_nonroot = false) {
             },
             ...(hijackDns ? [{ "protocol": "dns", "tag": "dns-out" }] : []),
             ...ruleNodes.outbounds,
+            ...extOuts.outbounds,
             ...policyGroups.outbounds
         ],
         routing: {
@@ -2064,7 +2204,7 @@ function convert_uri_to_xray_json(uri, optional_settings, is_nonroot = false) {
                 // User-defined routing rules (Routing Settings tab). Evaluated in the
                 // order the user arranged them, above the private-network bypass so a
                 // custom rule can override it if the user explicitly wants to.
-                ..._buildCustomRoutingRules(settings.routingRules, ruleNodes.tagByRemark, policyGroups.balancerTagById),
+                ..._buildCustomRoutingRules(settings.routingRules, ruleNodes.tagByRemark, policyGroups.balancerTagById, extOuts.tagByName),
                 {
                     "type": "field",
                     "ip": [
@@ -2082,6 +2222,8 @@ function convert_uri_to_xray_json(uri, optional_settings, is_nonroot = false) {
                 // into socks-test-in).
                 // (Hijack ON: already emitted at the top of the list.)
                 ...(hijackDns ? [] : [clientDnsRule]),
+                // Outbound-resolve servers (DNS modal "DNS domain outbound"): "outbound-dns-N" -> direct.
+                ..._buildOutboundDnsRoutingRules(settings),
                 // Per-upstream rules (2b): route each configured domestic/
                 // foreign DNS server's OWN outbound queries individually
                 // (domestic -> direct, foreign -> dnsViaProxy) instead of
