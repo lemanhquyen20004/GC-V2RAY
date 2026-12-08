@@ -161,8 +161,8 @@ final class ProxyNotifier {
         boolean showTraffic = Boolean.TRUE.equals(snapshot.get(K_TRAFFIC)) && TrafficMeter.running();
         String speed = showTraffic ? TrafficMeter.line() : "";
         if (!speed.isEmpty()) {
-            summary += " · " + speed;
-            expanded.append('\n').append(c.getString(R.string.notif_speed, speed));
+            summary = speed + " · " + summary;
+            expanded.insert(0, c.getString(R.string.notif_speed, speed) + "\n");
             String totals = TrafficMeter.totals();
             if (!totals.isEmpty()) expanded.append('\n').append(c.getString(R.string.notif_session, totals));
         }
