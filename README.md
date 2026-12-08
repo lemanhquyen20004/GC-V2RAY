@@ -15,6 +15,12 @@ Chọn **ARM64** nếu điện thoại dùng CPU ARM 64 bit. Chọn **Universal*
 
 Bản thử v1.4 ở trên được build để kiểm tra icon **Cài đặt nhanh**. Phần định tuyến Wi-Fi dự phòng và thiết kế thông báo mới có trong mã nguồn nhánh [`main`](https://github.com/lemanhquyen20004/GC-V2RAY/tree/main).
 
+## Giao diện GC V2Ray
+
+![Ba màn hình GC V2Ray v1.4 gồm Trang chủ, Lưu lượng và Phát Wi-Fi](docs/images/screenshot_1.jpg)
+
+Ảnh chụp giao diện GC V2Ray với dữ liệu mẫu.
+
 ## Cài đặt
 
 Ứng dụng hỗ trợ Android 8.0 trở lên. Cài APK, mở **GC V2Ray**, rồi chọn chế độ phù hợp với thiết bị.
