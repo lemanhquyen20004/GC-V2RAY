@@ -10,10 +10,17 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.graphics.Typeface;
 import android.graphics.drawable.Icon;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.StyleSpan;
+
+import java.text.NumberFormat;
+import java.util.Map;
 
 /**
  * The "proxy is active" notification: shows the selected node and a "Turn off proxy" action.
@@ -30,7 +37,12 @@ final class ProxyNotifier {
     private static final String PREFS = "proxy_state";
     private static final int REQ_NOTIF = 3;
     private static final int MAX_NAME = 120;
+    private static final double BYTES_PER_GB = 1024.0 * 1024 * 1024;
     private static final String K_TRAFFIC = "notif_traffic";
+    private static final String K_NODE = "node";
+    private static final String K_SUB_USED = "sub_used";
+    private static final String K_SUB_TOTAL = "sub_total";
+    private static final String K_SUB_MODE = "sub_nonroot";
 
     /** Root mode: the proxy is up and its notification is posted (the meter and repost() need it). */
     private static volatile boolean rootShown;
@@ -40,15 +52,20 @@ final class ProxyNotifier {
 
     // ------------------------------------------------------------ node name
 
-    /** Name of the selected node, as last reported by the WebUI ("" when unknown). */
-    static String node(Context c) {
-        return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("node", "");
+    /** Store the node and its provider quota together for updates from the tile or traffic sampler. */
+    static void setNode(Context c, String name, double used, double total) {
+        String n = name == null ? "" : name.replaceAll("[\\r\\n]+", " ").trim();
+        if (n.codePointCount(0, n.length()) > MAX_NAME) n = n.substring(0, n.offsetByCodePoints(0, MAX_NAME)) + "…";
+        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putString(K_NODE, n)
+                .putLong(K_SUB_USED, n.isEmpty() ? -1 : byteCount(used))
+                .putLong(K_SUB_TOTAL, byteCount(total))
+                .putBoolean(K_SUB_MODE, RunMode.isNonRoot(c))
+                .apply();
     }
 
-    static void setNode(Context c, String name) {
-        String n = name == null ? "" : name.replaceAll("[\\r\\n]+", " ").trim();
-        if (n.length() > MAX_NAME) n = n.substring(0, MAX_NAME) + "…";
-        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("node", n).apply();
+    private static long byteCount(double value) {
+        return Double.isFinite(value) && value >= 0 && value < Long.MAX_VALUE ? (long) value : -1;
     }
 
     // -------------------------------------------------- speed in the notification
@@ -109,27 +126,45 @@ final class ProxyNotifier {
         // An external session (magicv2ray://connect) shows "RUNNING - <name>" instead of the selected node.
         final String ext = ExternalSession.name(c);
         final boolean external = !ext.isEmpty();
-        String node = node(c);
-        String text;
+        Map<String, ?> snapshot = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getAll();
+        String node = (String) snapshot.get(K_NODE);
+        String connection;
         if (external) {
             String from = ExternalSession.callerLabel(c);
-            text = from.isEmpty() ? c.getString(R.string.ext_notif_text) : c.getString(R.string.ext_notif_text_from, from);
-            if (standby) text += "\n" + c.getString(R.string.vpn_notif_paused);
-        } else if (node.isEmpty()) {
-            text = c.getString(standby ? R.string.vpn_notif_paused : R.string.vpn_notif_text);
+            connection = from.isEmpty() ? c.getString(R.string.ext_notif_text) : c.getString(R.string.ext_notif_text_from, from);
+        } else if (node == null || node.isEmpty()) {
+            connection = c.getString(standby ? R.string.vpn_notif_paused : R.string.vpn_notif_text);
         } else {
-            text = c.getString(R.string.notif_node, node);
-            if (standby) text += "\n" + c.getString(R.string.vpn_notif_paused);
+            connection = c.getString(R.string.notif_node, node);
         }
 
-        // Opt-in speed lines: the collapsed text gains the speed, the expanded one speed + totals.
-        String collapsed = text.replace('\n', ' ');
-        if (trafficEnabled(c) && TrafficMeter.running()) {
-            String speed = TrafficMeter.line();
-            if (!speed.isEmpty()) {
-                collapsed = speed + "  ·  " + collapsed;
-                text = speed + "\n" + TrafficMeter.totals() + "\n" + text;
-            }
+        String summary = connection;
+        SpannableStringBuilder expanded = new SpannableStringBuilder();
+        if (!external && Boolean.valueOf(RunMode.isNonRoot(c)).equals(snapshot.get(K_SUB_MODE))
+                && snapshot.get(K_SUB_USED) instanceof Long used && used >= 0) {
+            NumberFormat formatter = NumberFormat.getNumberInstance(c.getResources().getConfiguration().getLocales().get(0));
+            formatter.setMaximumFractionDigits(2);
+            String usedGb = formatGb(formatter, used);
+            String usedSize = c.getString(R.string.notif_gb, usedGb);
+            String detail = snapshot.get(K_SUB_TOTAL) instanceof Long total && total > 0
+                    ? c.getString(R.string.notif_gb_ratio, usedGb, formatGb(formatter, total))
+                    : usedSize;
+            summary = c.getString(R.string.notif_sub_used, usedSize);
+            expanded.append(c.getString(R.string.notif_sub_quota, detail),
+                    new StyleSpan(Typeface.BOLD), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            expanded.append('\n');
+        }
+        expanded.append(connection);
+        String paused = c.getString(R.string.vpn_notif_paused);
+        if (standby && !connection.equals(paused)) expanded.append('\n').append(paused);
+
+        boolean showTraffic = Boolean.TRUE.equals(snapshot.get(K_TRAFFIC)) && TrafficMeter.running();
+        String speed = showTraffic ? TrafficMeter.line() : "";
+        if (!speed.isEmpty()) {
+            summary += " · " + speed;
+            expanded.append('\n').append(c.getString(R.string.notif_speed, speed));
+            String totals = TrafficMeter.totals();
+            if (!totals.isEmpty()) expanded.append('\n').append(c.getString(R.string.notif_session, totals));
         }
 
         PendingIntent open = PendingIntent.getActivity(c, 0,
@@ -144,8 +179,9 @@ final class ProxyNotifier {
         final String title = external ? c.getString(R.string.ext_notif_title, ext)
                 : c.getString(standby ? R.string.notif_title_paused : R.string.notif_title_on);
         return nb.setContentTitle(title)
-                .setContentText(collapsed)
-                .setStyle(new Notification.BigTextStyle().bigText(text))
+                .setContentText(summary)
+                .setStyle(new Notification.BigTextStyle().bigText(expanded))
+                .setColor(c.getColor(R.color.mv_primary))
                 .setSmallIcon(R.drawable.ic_tile)
                 .setContentIntent(open)
                 .addAction(new Notification.Action.Builder(
@@ -156,6 +192,12 @@ final class ProxyNotifier {
                 .setOnlyAlertOnce(true)
                 .setOngoing(true)
                 .build();
+    }
+
+    private static String formatGb(NumberFormat formatter, long bytes) {
+        double gb = bytes / BYTES_PER_GB;
+        if (gb > 0 && gb < 0.01) return "<" + formatter.format(0.01);
+        return formatter.format(gb);
     }
 
     /** Root mode: post the notification while the proxy runs, remove it otherwise. */

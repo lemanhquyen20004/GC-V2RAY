@@ -136,7 +136,7 @@ final class TrafficMeter {
             prevTx = v[0];
             prevRx = v[1];
             line = "↑ " + rate(up) + "   ↓ " + rate(down);
-            totals = "Σ ↑ " + bytes(v[0] - baseTx) + "   ↓ " + bytes(v[1] - baseRx);
+            totals = "↑ " + bytes(v[0] - baseTx) + "   ↓ " + bytes(v[1] - baseRx);
             ProxyNotifier.repost(c);
         } catch (RuntimeException ignored) {
         }

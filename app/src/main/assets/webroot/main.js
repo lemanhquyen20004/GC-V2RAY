@@ -591,6 +591,7 @@ function applyActiveConfig(options = {}) {
                 });
             } else {
                 hideLoading();
+                updateStatusDisplay();
             }
             if (onDone) onDone(true);
         });
@@ -995,19 +996,30 @@ function changeRunMode(mode) {
     k.setMode(mode);
 }
 
-// Name of the node the service is (or will be) running with, for the status
-// chip. Mirrors the resolution order used when the config is generated:
-// professional mode > built-in direct node > selected profile node.
-function getActiveNodeLabel() {
+// The selected node and the last quota reported by its subscription provider.
+function getActiveNodeInfo() {
     const ext = extState();
-    if (ext.active) return ext.name || ext.callerLabel || t('ext_unnamed');
-    if (advSettings.proMode) return t('status_node_pro');
-    if (!activeConfig) return t('builtin_direct_name');
-    const sep = activeConfig.indexOf(':');
-    const category = activeConfig.slice(0, sep);
-    const id = activeConfig.slice(sep + 1);
-    const node = profiles[category]?.nodes?.find(n => n.id === id);
-    return node ? (node.name || node.address || id) : '';
+    if (ext.active) return { name: ext.name || ext.callerLabel || t('ext_unnamed') };
+    if (advSettings.proMode) return { name: t('status_node_pro') };
+    if (!activeConfig) return { name: t('builtin_direct_name') };
+    const [category, id] = activeConfig.split(':');
+    const profile = profiles[category];
+    const node = profile?.nodes?.find(n => n.id === id);
+    if (!node) return { name: '' };
+
+    const name = node.name || node.address || id;
+    const usage = profile.url && !_isGroupNode(node) && node.protocol !== 'chain' ? profile.usage : null;
+    if (!usage || usage.hasTraffic === false
+            || !Number.isFinite(usage.up) || usage.up < 0
+            || !Number.isFinite(usage.down) || usage.down < 0) return { name };
+    const used = usage.up + usage.down;
+    const total = Number.isFinite(usage.total) && usage.total > 0 ? usage.total : 0;
+    if (!Number.isFinite(used) || (used === 0 && total === 0 && usage.hasTraffic !== true)) return { name };
+    return { name, used, total };
+}
+
+function getActiveNodeLabel() {
+    return getActiveNodeInfo().name;
 }
 
 // Rebuilt with textContent (never innerHTML): node names come from
@@ -1035,20 +1047,24 @@ function updateStatusDisplay() {
     execShell(`${MODDIR}/bin/xhuskydg_helper proxy_control status`, (status, stderr, errno) => {
         const badge = document.getElementById('service-status');
         const s = status || 'stopped';
+        const info = getActiveNodeInfo();
         // "RUNNING - <name>" while an external session (magicv2ray://connect) is on
         _setStatusBadge(
             t('status_prefix') + s.toUpperCase(),
-            errno === 0 ? getActiveNodeLabel() : '',
+            errno === 0 ? info.name : '',
             errno === 0 && extState().active
         );
         renderExtBanner();
         if (errno !== 0) extReconcile();       // a session whose engine is gone is dropped
         badge.className = `status-badge ${errno === 0 ? 'active' : 'inactive'}`;
         if (typeof window.gcEngineStatus === 'function') window.gcEngineStatus(errno === 0);
-        // Tell the APK host, which shows the "proxy active" notification with the node name.
+        // Send the selected node and cached provider quota together to the Android notification.
         try {
-            if (window.ksu && typeof window.ksu.syncStatus === 'function') {
-                window.ksu.syncStatus(errno === 0, getActiveNodeLabel());
+            const k = window.ksu;
+            if (k && typeof k.syncStatusWithSubscription === 'function') {
+                k.syncStatusWithSubscription(errno === 0, info.name, info.used ?? -1, info.total ?? 0);
+            } else if (k && typeof k.syncStatus === 'function') {
+                k.syncStatus(errno === 0, info.name);
             }
         } catch (e) { /* not running inside the APK */ }
         if (errno == 2) {
@@ -1347,6 +1363,8 @@ async function fetchSubscription(category, url, isReload = false) {
     _subFetching.add(category);
     renderProfiles();
 
+    const original = profiles[category];
+    const originalUrl = original?.url;
     const socks = await _socksIfRunning();
 
     // Certificate validation is ON by default. It used to be disabled
@@ -1372,6 +1390,10 @@ async function fetchSubscription(category, url, isReload = false) {
         maxBytes: 16 * 1024 * 1024,
         allowInsecureTls: allowInsecure
     });
+    if (profiles[category] !== original || original?.url !== originalUrl) {
+        _endSubFetch(category);
+        return;
+    }
 
     {
         const res = r.ok ? r.body : '';
@@ -1398,37 +1420,43 @@ async function fetchSubscription(category, url, isReload = false) {
         // (or, when nothing usable came back, the placeholder just disappears).
         _endSubFetch(category, false);
         categoryExpandedState[category] = true;   // show the full node list
-        if (!parseAndAppendNodes(category, extractUrisFromText(parsedContent), url, isReload)) {
+        const updatesActiveNode = activeConfig?.startsWith(category + ':');
+        const usage = parseSubUserinfo(r.userinfo);
+        if (!parseAndAppendNodes(category, extractUrisFromText(parsedContent), url, isReload, false, usage)) {
             categoryExpandedState[category] = false;
+            if (profiles[category]?.url === url) {
+                setSubUsage(profiles[category], usage);
+                saveProfiles();
+            }
             renderProfiles();
         }
-        // Quota / expiry from the Subscription-Userinfo response header. A reload without the
-        // header clears a stale value, so a provider that dropped it doesn't keep showing old data.
-        if (profiles[category]) {
-            const usage = parseSubUserinfo(r.userinfo);
-            if (usage) profiles[category].usage = usage; else delete profiles[category].usage;
-            saveProfiles();
-            renderProfiles();
-        }
+        if (updatesActiveNode) updateStatusDisplay();
     }
 }
 
 // "upload=3227862256; download=49747199155; total=1073741822926258200; expire=1798437240"
-// -> {up, down, total, expire} (bytes / unix seconds), or null when nothing usable is in it.
+// -> {up, down, total, expire, hasTraffic} (bytes / unix seconds).
 // Values past 2^53 lose their last digits as Numbers, which is irrelevant for a GB display.
 function parseSubUserinfo(header) {
     if (!header || typeof header !== 'string') return null;
-    const f = {};
+    const f = Object.create(null);
     header.split(';').forEach(part => {
         const i = part.indexOf('=');
         if (i < 0) return;
-        const v = parseFloat(part.slice(i + 1).trim());
-        if (isFinite(v) && v >= 0) f[part.slice(0, i).trim().toLowerCase()] = v;
+        const raw = part.slice(i + 1).trim();
+        const v = Number(raw);
+        if (raw && Number.isFinite(v) && v >= 0) f[part.slice(0, i).trim().toLowerCase()] = v;
     });
     const up = f.upload || 0, down = f.download || 0;
     const total = f.total || 0, expire = f.expire || 0;
-    if (!total && !expire && !up && !down) return null;
-    return { up, down, total, expire };
+    const hasTraffic = f.upload !== undefined || f.download !== undefined;
+    if (!total && !expire && !hasTraffic) return null;
+    return { up, down, total, expire, hasTraffic };
+}
+
+function setSubUsage(profile, usage) {
+    if (usage) profile.usage = usage;
+    else delete profile.usage;
 }
 
 function _fmtBytesGB(n, nf) {
@@ -1495,7 +1523,7 @@ function buildNodeKey(node) {
     ].join('|');
 }
 
-function parseAndAppendNodes(category, xrayConfigs, url = null, isReload = false, silent = false) {
+function parseAndAppendNodes(category, xrayConfigs, url = null, isReload = false, silent = false, usage) {
     if (!Array.isArray(xrayConfigs) || xrayConfigs.length === 0) {
         if (!silent) showToast(t('toast_no_configs_extracted'), "error");
         return false;
@@ -1516,6 +1544,9 @@ function parseAndAppendNodes(category, xrayConfigs, url = null, isReload = false
     } else if (url) {
         profiles[category].url = url;
     }
+    // Background node-only imports leave the last quota in place. An HTTP refresh without the
+    // provider header passes null and clears the older quota.
+    if (usage !== undefined) setSubUsage(profiles[category], usage);
  
     let importedCount = 0;
     const shouldDedup = profiles[category].dedup !== false; // default true
@@ -3768,7 +3799,9 @@ function saveEditedSubscription() {
         }
     }
 
+    const urlChanged = (profiles[newName].url || '') !== newUrl;
     profiles[newName].url = newUrl || null;
+    if (urlChanged) setSubUsage(profiles[newName], null);
     profiles[newName].dedup = newDedup;
     profiles[newName].insecure = newInsecure;
     profiles[newName].autoupdate = newAutoUpdate;
@@ -3777,6 +3810,7 @@ function saveEditedSubscription() {
     saveProfiles();
     closeEditSubModal();
     renderProfiles();
+    if (urlChanged && activeConfig?.startsWith(newName + ':')) updateStatusDisplay();
 }
 
 function deduplicateCategory(category) {

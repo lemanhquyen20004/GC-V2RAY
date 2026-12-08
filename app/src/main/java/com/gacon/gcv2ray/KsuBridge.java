@@ -797,13 +797,19 @@ final class KsuBridge {
     }
 
     /**
-     * The WebUI reports the proxy status and the selected node's name after every status check.
-     * The name goes into the notification; in root mode this also posts / removes it.
+     * The WebUI reports the proxy status and the selected node after every status check.
+     * In root mode this also posts or removes the notification.
      */
     @JavascriptInterface
     public void syncStatus(final boolean running, final String nodeName) {
+        syncStatusWithSubscription(running, nodeName, -1, 0);
+    }
+
+    /** Subscription byte counts from the latest provider response; a negative used value means missing. */
+    @JavascriptInterface
+    public void syncStatusWithSubscription(boolean running, String nodeName, double used, double total) {
         final Context app = ctx.getApplicationContext();
-        ProxyNotifier.setNode(app, nodeName);
+        ProxyNotifier.setNode(app, nodeName, used, total);
         if (RunMode.isNonRoot(ctx)) {
             MagicVpnService s = VpnController.svc;
             if (s != null) s.updateNode();

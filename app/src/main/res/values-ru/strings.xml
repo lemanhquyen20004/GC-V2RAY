@@ -28,7 +28,11 @@
     <string name="vpn_channel">Состояние прокси</string>
     <string name="notif_title_on">Прокси активен</string>
     <string name="notif_title_paused">Прокси приостановлен</string>
-    <string name="notif_node">Узел: %1$s</string>
+    <string name="notif_node">Сервер · %1$s</string>
+    <string name="notif_sub_used">Использовано %1$s</string>
+    <string name="notif_sub_quota">По подписке · %1$s</string>
+    <string name="notif_speed">Скорость · %1$s</string>
+    <string name="notif_session">За сеанс · %1$s</string>
     <string name="notif_stop">Отключить прокси</string>
     <string name="vpn_notif_text">Xray работает (VpnService)</string>
     <string name="vpn_notif_paused">VPN подключён, прокси приостановлен в этой сети</string>

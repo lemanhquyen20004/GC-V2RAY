@@ -28,7 +28,11 @@
     <string name="vpn_channel">代理狀態</string>
     <string name="notif_title_on">代理已啟用</string>
     <string name="notif_title_paused">代理已暫停</string>
-    <string name="notif_node">節點：%1$s</string>
+    <string name="notif_node">節點 · %1$s</string>
+    <string name="notif_sub_used">已用 %1$s</string>
+    <string name="notif_sub_quota">訂閱已用 · %1$s</string>
+    <string name="notif_speed">速度 · %1$s</string>
+    <string name="notif_session">本次連線 · %1$s</string>
     <string name="notif_stop">關閉代理</string>
     <string name="vpn_notif_text">Xray 正在執行（VpnService）</string>
     <string name="vpn_notif_paused">VPN 已連線，代理在此網路上已暫停</string>

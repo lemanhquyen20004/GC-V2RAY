@@ -28,7 +28,13 @@
     <string name="vpn_channel">Proxy status</string>
     <string name="notif_title_on">Proxy is active</string>
     <string name="notif_title_paused">Proxy paused</string>
-    <string name="notif_node">Node: %1$s</string>
+    <string name="notif_node">Server · %1$s</string>
+    <string name="notif_sub_used">Used %1$s</string>
+    <string name="notif_sub_quota">Subscription used · %1$s</string>
+    <string name="notif_speed">Speed · %1$s</string>
+    <string name="notif_session">This session · %1$s</string>
+    <string name="notif_gb" translatable="false">%1$s GB</string>
+    <string name="notif_gb_ratio" translatable="false">%1$s / %2$s GB</string>
     <string name="notif_stop">Turn off proxy</string>
     <string name="vpn_notif_text">Xray is running (VpnService)</string>
     <string name="vpn_notif_paused">VPN connected, proxy paused on this network</string>
