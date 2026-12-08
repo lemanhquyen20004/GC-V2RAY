@@ -175,8 +175,12 @@ fetch_boringssl() {
         command -v unzip >/dev/null 2>&1 || { echo "unzip is required to unpack BoringSSL" >&2; exit 1; }
         echo "==> fetching BoringSSL ${MV_BORINGSSL_VERSION}"
         mkdir -p "$root"
-        curl -fsSL -o "$root/boringssl.aar" \
-            "https://repo1.maven.org/maven2/io/github/vvb2060/ndk/boringssl/${MV_BORINGSSL_VERSION}/boringssl-${MV_BORINGSSL_VERSION}.aar"
+        local path="io/github/vvb2060/ndk/boringssl/${MV_BORINGSSL_VERSION}/boringssl-${MV_BORINGSSL_VERSION}.aar"
+        if ! curl --retry 2 --retry-max-time 20 -fsSL -o "$root/boringssl.aar" \
+                "https://repo.maven.apache.org/maven2/$path"; then
+            curl --retry 2 --retry-max-time 20 -fsSL -o "$root/boringssl.aar" \
+                "https://repo1.maven.org/maven2/$path"
+        fi
         mkdir -p "$root/aar" && unzip -q -o "$root/boringssl.aar" -d "$root/aar"
     fi
     BSSL_ROOT="$root/aar"
