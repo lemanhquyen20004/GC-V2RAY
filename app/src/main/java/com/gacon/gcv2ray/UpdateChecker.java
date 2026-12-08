@@ -53,11 +53,11 @@ final class UpdateChecker {
     static final String UPDATE_URL = "https://raw.githubusercontent.com/vincentng295/magic-v2ray-site/refs/heads/main/update.json";
     /** Alpha builds (versionName "x-alpha-build-<hash>", stamped by CI on the alpha branch only). */
     static final String ALPHA_UPDATE_URL = "https://raw.githubusercontent.com/vincentng295/Magic_V2Ray/refs/heads/alpha-build/update.json";
-    private static final String DEV_UPDATE_URL = "https://raw.githubusercontent.com/lemanhquyen20004/GC-V2RAY/refs/heads/dev-build/update.json";
+    private static final String DEV_UPDATE_URL = "https://raw.githubusercontent.com/lemanhquyen20004/GC-V2RAY/refs/heads/dev-build/vdev.json";
     private static final String ALPHA_PREFIX = "x-alpha-build-";
 
     private static boolean isDev(String name) {
-        return name.matches(".+-dev\\.[0-9]+");
+        return "vdev".equals(name) || name.matches(".+-dev\\.[0-9]+");
     }
 
     /**
@@ -158,7 +158,7 @@ final class UpdateChecker {
             String version = j.optString("version", "").trim();
             if (code <= 0 || version.isEmpty()) throw new JSONException("update.json has no version");
 
-            if (isDev(cur.optString("name", "")) && !isDev(version)) {
+            if (isDev(cur.optString("name", "")) && !"vdev".equals(version)) {
                 throw new JSONException("Dev update has an invalid version");
             }
 

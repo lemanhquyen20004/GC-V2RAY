@@ -16,8 +16,8 @@ if (devCode && (!(devCode ==~ /[1-9][0-9]*/) || devCode.toLong() <= baseCode || 
     throw new GradleException('GC_DEV_VERSION_CODE must be an Android versionCode greater than the source version')
 }
 def buildCode = devCode ? devCode.toInteger() : baseCode
-def buildName = devCode ? "${baseName}-dev.${buildCode}".toString() : baseName
-def devUpdateUrl = 'https://raw.githubusercontent.com/lemanhquyen20004/GC-V2RAY/refs/heads/dev-build/update.json'
+def buildName = devCode ? 'vdev' : baseName
+def devUpdateUrl = 'https://raw.githubusercontent.com/lemanhquyen20004/GC-V2RAY/refs/heads/dev-build/vdev.json'
 
 def genRes = layout.buildDirectory.dir("generated/module-res").get().asFile
 

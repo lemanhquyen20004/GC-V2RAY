@@ -51,9 +51,9 @@ Chế độ VPN có thể chia sẻ proxy qua Shizuku hoặc gỡ lỗi không d
 
 ## Kênh Dev
 
-Bản Dev dành cho việc thử thay đổi của GC V2Ray. Sau khi cài APK Dev lần đầu, vào **Cài đặt → Cập nhật → Kiểm tra ngay**. Khi có bản mới, chọn **Cập nhật ngay** và xác nhận cài đặt trên Android. [Mở demo giao diện trên điện thoại](https://gc-v2ray-neon-mobile-demo.goodbison512.chatgpt.site)
+Bản Dev hiển thị tên **vdev** và dùng để thử thay đổi của GC V2Ray. Sau khi cài APK Dev lần đầu, vào **Cài đặt → Cập nhật → Kiểm tra ngay**. Khi có bản mới, chọn **Cập nhật ngay** và xác nhận cài đặt trên Android. [Mở demo giao diện trên điện thoại](https://gc-v2ray-neon-mobile-demo.goodbison512.chatgpt.site)
 
-Mỗi APK Dev có mã phiên bản tăng dần. GitHub Actions có thể build từ nhánh `dev` khi repo đã cấu hình khóa ký GC V2Ray theo biến bí mật của CI. CI kiểm tra chữ ký và đưa APK ARM64, Universal cùng thông tin cập nhật lên nhánh `dev-build`.
+Mỗi APK Dev có mã phiên bản nội bộ tăng dần. Bật **Tự động kiểm tra cập nhật** để app báo khi có APK Dev mới. GitHub Actions có thể build từ nhánh `dev` khi repo đã cấu hình khóa ký GC V2Ray theo biến bí mật của CI. CI kiểm tra chữ ký và đưa APK ARM64, Universal cùng thông tin cập nhật lên nhánh `dev-build`.
 
 Để build và đăng Dev từ môi trường có khóa ký của GC V2Ray, chạy các lệnh sau tại gốc repo sau khi commit mã nguồn.
 

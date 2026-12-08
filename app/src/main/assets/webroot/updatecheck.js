@@ -83,7 +83,9 @@
     function showModal(upd) {
         var ov = $('update-modal-overlay');
         if (!ov) return;
-        $('update-modal-sub').textContent = t('update_modal_sub', { version: upd.version, code: upd.versionCode });
+        $('update-modal-sub').textContent = upd.version === 'vdev'
+            ? upd.version
+            : t('update_modal_sub', { version: upd.version, code: upd.versionCode });
         var box = $('update-modal-notes');
         if (upd.notes) box.innerHTML = markdown(upd.notes);
         else box.innerHTML = '<p class="update-notes-empty">' + esc(t('update_notes_none')) + '</p>';
@@ -110,7 +112,8 @@
         if (badge && cur) badge.textContent = cur;
         var status = $('app-update-status');
         if (status && !checking) {
-            if (upd) status.textContent = t('update_available', { version: upd.version, current: cur });
+            if (upd && upd.version === 'vdev') status.textContent = t('update_modal_title');
+            else if (upd) status.textContent = t('update_available', { version: upd.version, current: cur });
             else if (info.last && info.last.ok) status.textContent = t('update_uptodate', { version: cur });
             else status.textContent = t('update_current', { version: cur });
         }
@@ -148,8 +151,6 @@
             b.disabled = true;
             b.textContent = label;
         });
-        var badge = document.querySelector('.gc-version');
-        if (badge && cur) badge.textContent = cur;
         var status = $('app-update-status');
         if (status) status.textContent = label;
     }

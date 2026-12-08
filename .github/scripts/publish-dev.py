@@ -15,6 +15,9 @@ REPOSITORY = "lemanhquyen20004/GC-V2RAY"
 REMOTE = f"https://github.com/{REPOSITORY}.git"
 RAW = f"https://raw.githubusercontent.com/{REPOSITORY}"
 REF = "refs/heads/dev-build"
+DEV_VERSION = "vdev"
+DEV_MANIFEST = "vdev.json"
+LEGACY_MANIFEST = "update.json"
 PACKAGE = "com.gacon.gcv2ray"
 # Public certificate fingerprint from the v1.6 APK installed by Dev testers.
 SIGNER = "a376f35d2b8a9b0e0854fe12e44e6fdb8873714ddc9be532e61334bd0b456bf1"
@@ -38,7 +41,7 @@ def next_code(head):
     base = int(properties((ROOT / "module/module.prop").read_text())["versionCode"])
     if not head:
         return base + 1
-    with urlopen(f"{RAW}/{head}/update.json", timeout=30) as response:
+    with urlopen(f"{RAW}/{head}/{LEGACY_MANIFEST}", timeout=30) as response:
         current = json.load(response)
     return max(base, int(current["versionCode"])) + 1
 
@@ -63,7 +66,7 @@ def verify_apk(apk, abi, version, code, build_tools):
             raise ValueError(f"{apk.name}: expected native binaries for {sorted(expected_abis)}")
         module = properties(archive.read("module.prop").decode())
     if (module["version"], module["versionCode"], module["updateJson"]) != (
-        version, str(code), f"{RAW}/{REF}/update.json",
+        version, str(code), f"{RAW}/{REF}/{DEV_MANIFEST}",
     ):
         raise ValueError(f"{apk.name}: module and Dev APK metadata disagree")
 
@@ -72,7 +75,7 @@ def publish(arm64, universal, notes):
     base = properties((ROOT / "module/module.prop").read_text())["version"].split(" & ")[0]
     head = channel_head()
     code = next_code(head)
-    version = f"{base}-dev.{code}"
+    version = DEV_VERSION
     sdk = Path(os.environ.get("ANDROID_HOME") or os.environ["ANDROID_SDK_ROOT"])
     build_tools = sdk / "build-tools/35.0.0"
     packages = dict(zip(ABIS, (arm64, universal)))
@@ -105,7 +108,7 @@ def publish(arm64, universal, notes):
             names[abi] = f"GC-V2Ray-{version}-{abi}.apk"
             shutil.copyfile(apk, folder / names[abi])
         git("add", "-A")
-        git("commit", "-qm", f"Add signed APKs for {version}")
+        git("commit", "-qm", f"Add signed {version} APKs (build {code})")
         payload = git("rev-parse", "HEAD")
         urls = {abi: f"{RAW}/{payload}/{name}" for abi, name in names.items()}
         update = {
@@ -116,9 +119,12 @@ def publish(arm64, universal, notes):
             "notes": notes.strip(),
             "sourceCommit": source,
         }
-        (folder / "update.json").write_text(json.dumps(update, ensure_ascii=False, indent=2) + "\n")
-        git("add", "update.json")
-        git("commit", "-qm", f"Publish {version} to the Dev update channel")
+        (folder / DEV_MANIFEST).write_text(json.dumps(update, ensure_ascii=False, indent=2) + "\n")
+        # The first Dev app recognizes the old version pattern and verifies the APK by code.
+        legacy = {**update, "version": f"{base}-dev.{code}"}
+        (folder / LEGACY_MANIFEST).write_text(json.dumps(legacy, ensure_ascii=False, indent=2) + "\n")
+        git("add", DEV_MANIFEST, LEGACY_MANIFEST)
+        git("commit", "-qm", f"Publish {version} build {code} to the Dev update channel")
         git("push", REMOTE, f"HEAD:{REF}")
         print(json.dumps(update, ensure_ascii=False, indent=2))
 
