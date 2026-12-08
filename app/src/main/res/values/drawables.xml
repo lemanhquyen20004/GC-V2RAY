@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The existing notification icon uses the same monochrome artwork as Quick Settings. -->
+    <item type="drawable" name="ic_tile">@drawable/ic_quick_settings</item>
+</resources>
