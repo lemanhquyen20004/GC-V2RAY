@@ -95,7 +95,7 @@ public class RemoteWebTest {
                 {"assets/webroot/index.html", "<html><head><script src=\"theme.js\"></script></head><body><script src=\"main.js\"></script></body></html>"},
                 {"assets/webroot/login.html", "<html>login</html>"},
                 {"assets/webroot/remote-login.js", "//login"},
-                {"assets/webroot/favicon.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"/>"},
+                {"assets/webroot/favicon.jpg", "sample GC V2Ray favicon"},
                 {"assets/webroot/main.js", "//main"},
                 {"assets/webroot/theme.js", "//theme"}};
             for (String[] e : f) { z.putNextEntry(new ZipEntry(e[0])); z.write(e[1].getBytes()); z.closeEntry(); }
@@ -151,8 +151,8 @@ public class RemoteWebTest {
         HttpResponse<String> r = req("GET", "/", null, null, null, null);
         check("anon / redirects to login", r.statusCode() == 302 && r.headers().firstValue("location").orElse("").equals("/login.html"));
         check("login page public", req("GET", "/login.html", null, null, null, null).statusCode() == 200);
-        HttpResponse<String> fav = req("GET", "/favicon.svg", null, null, null, null);
-        check("favicon public", fav.statusCode() == 200 && fav.headers().firstValue("content-type").orElse("").startsWith("image/svg+xml"));
+        HttpResponse<String> fav = req("GET", "/favicon.jpg", null, null, null, null);
+        check("favicon public", fav.statusCode() == 200 && fav.headers().firstValue("content-type").orElse("").startsWith("image/jpeg"));
         check("main.js needs login", req("GET", "/main.js", null, null, null, null).statusCode() == 401);
         check("api needs login", req("GET", "/api/info", null, null, null, null).statusCode() == 401);
         check("security headers", r.headers().firstValue("x-frame-options").isPresent() && r.headers().firstValue("content-security-policy").isPresent());

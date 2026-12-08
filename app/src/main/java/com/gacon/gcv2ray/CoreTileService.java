@@ -82,6 +82,10 @@ public class CoreTileService extends TileService {
     }
 
     private void refresh() {
+        if (!Terms.accepted(this)) {
+            show(State.UNAVAILABLE, null);
+            return;
+        }
         if (busy.get()) return;
         new Thread(() -> {
             RootShell.init(getApplicationContext());
