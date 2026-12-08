@@ -73,7 +73,7 @@ import java.util.regex.Pattern;
 public final class HotspotService extends IHotspotService.Stub {
 
     /** Bump together with the AIDL: the app refuses a service process built from other code. */
-    static final int CONTRACT_VERSION = 3;
+    static final int CONTRACT_VERSION = 4;
 
     private static final String TAG = "MagicHotspot";
     private static final String SHELL_PACKAGE = "com.android.shell";
@@ -140,6 +140,7 @@ public final class HotspotService extends IHotspotService.Stub {
     private volatile Thread watchdog;
 
     private volatile int clientCount;
+    private volatile JSONObject clientNames = new JSONObject();
     private long clientCountAt;
 
     @SuppressWarnings("unused")             // Shizuku instantiates this one
@@ -153,6 +154,15 @@ public final class HotspotService extends IHotspotService.Stub {
     }
 
     // ------------------------------------------------------------------ AIDL
+
+    @Override
+    public String wifiConfiguration(String changes) {
+        try {
+            return HotspotConfiguration.access(shell(), changes);
+        } catch (RuntimeException ignored) {
+            return "{\"ok\":false,\"reason\":\"unsupported\"}";
+        }
+    }
 
     @Override
     public int getContractVersion() {
@@ -684,6 +694,7 @@ public final class HotspotService extends IHotspotService.Stub {
         interfaceName = null;
         activeSince = 0;
         clientCount = 0;
+        clientNames = new JSONObject();
 
         note(problem == null ? "session stopped; downstream confirmed down" : "teardown: " + problem);
         return problem;
@@ -824,6 +835,7 @@ public final class HotspotService extends IHotspotService.Stub {
             o.put("bytesUp", traffic[0]);
             o.put("bytesDown", traffic[1]);
             o.put("clientCount", state == State.ACTIVE ? clientCount : 0);
+            if (state == State.ACTIVE) o.put("clientNames", clientNames);
             o.put("activeSince", activeSince);
             o.put("wifi", wantWifi);
             o.put("usb", wantUsb);
@@ -1432,6 +1444,8 @@ public final class HotspotService extends IHotspotService.Stub {
     private void refreshClients(Observation tethering) {
         long now = System.currentTimeMillis();
         if (now - clientCountAt < 10_000) return;
+        clientNames = tetheredClientNames();
+        clientCountAt = now;
         int wifi = 0;
         if (wantWifi) {
             String[] w = dumpsys("wifi", 3_000);
@@ -1446,10 +1460,89 @@ public final class HotspotService extends IHotspotService.Stub {
                 if (m.find() && USB_IFACE.matcher(m.group(1)).matches()) usb++;
             }
         }
-        clientCountAt = now;
         int total = wifi + usb;
         if (total != clientCount) note("clients: " + total + " now sharing");
         clientCount = total;
+    }
+
+    private JSONObject tetheredClientNames() {
+        JSONObject names = new JSONObject();
+        try {
+            Object tethering = tetheringManager();
+            Class<?> type = Class.forName("android.net.TetheringManager$TetheringEventCallback");
+            CountDownLatch ready = new CountDownLatch(1);
+            java.util.concurrent.atomic.AtomicReference<JSONObject> result =
+                    new java.util.concurrent.atomic.AtomicReference<>(names);
+            Object callback = Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type},
+                    (proxy, method, args) -> {
+                        switch (method.getName()) {
+                            case "hashCode": return System.identityHashCode(proxy);
+                            case "equals": return proxy == args[0];
+                            case "toString": return "GC V2Ray tethered clients";
+                            case "onClientsChanged":
+                                if (args[0] instanceof Iterable) {
+                                    result.set(collectClientNames((Iterable<?>) args[0]));
+                                }
+                                ready.countDown();
+                                break;
+                            default: break;
+                        }
+                        return null;
+                    });
+            Method register = tethering.getClass().getMethod("registerTetheringEventCallback", Executor.class, type);
+            Method unregister = tethering.getClass().getMethod("unregisterTetheringEventCallback", type);
+            register.invoke(tethering, (Executor) Runnable::run, callback);
+            try {
+                ready.await(600, TimeUnit.MILLISECONDS);
+                names = result.get();
+            } finally {
+                unregister.invoke(tethering, callback);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Exception ignored) {
+            // Client names are optional in tethering and on some ROMs this callback is restricted.
+        }
+        return names.length() == 0 ? legacyDhcpNames() : names;
+    }
+
+    private static JSONObject legacyDhcpNames() {
+        JSONObject names = new JSONObject();
+        long now = System.currentTimeMillis() / 1_000;
+        try (BufferedReader leases = new BufferedReader(new java.io.FileReader("/data/misc/dhcp/dnsmasq.leases"))) {
+            for (int i = 0; i < 256; i++) {
+                String line = leases.readLine();
+                if (line == null) break;
+                String[] fields = line.trim().split("\\s+");
+                if (fields.length < 4 || !fields[1].matches("(?i)[0-9a-f]{2}(:[0-9a-f]{2}){5}")
+                        || !fields[0].matches("[0-9]{1,12}") || "*".equals(fields[3]) || fields[3].length() > 253) {
+                    continue;
+                }
+                long expiry = Long.parseLong(fields[0]);
+                if (expiry == 0 || expiry > now) names.put(fields[1].toLowerCase(java.util.Locale.ROOT), fields[3]);
+            }
+        } catch (IOException | JSONException | SecurityException ignored) {
+        }
+        return names;
+    }
+
+    private static JSONObject collectClientNames(Iterable<?> clients) {
+        JSONObject names = new JSONObject();
+        for (Object client : clients) {
+            try {
+                String mac = client.getClass().getMethod("getMacAddress").invoke(client).toString();
+                Object entries = client.getClass().getMethod("getAddresses").invoke(client);
+                if (!(entries instanceof Iterable)) continue;
+                for (Object entry : (Iterable<?>) entries) {
+                    String host = (String) entry.getClass().getMethod("getHostname").invoke(entry);
+                    if (host == null || host.isEmpty() || host.length() > 253) continue;
+                    names.put(mac, host);
+                    break;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return names;
     }
 
     /** {stdout, timeoutMarker-or-null}. */

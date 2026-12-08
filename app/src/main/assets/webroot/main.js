@@ -7498,7 +7498,8 @@ function renderTrafficIpList(rows, other, otherDown, total) {
         addr.className = 'traffic-ip-addr';
         if (r.other) addr.textContent = t('traffic_other');
         else if (r.self) addr.textContent = t('traffic_this_device');
-        else addr.textContent = r.mac || r.ips[0];
+        const deviceName = (!r.other && !r.self) ? trafficDeviceName(r.mac) : '';
+        if (!r.other && !r.self) addr.textContent = deviceName || r.mac || r.ips[0];
         left.appendChild(addr);
 
         // Under a device: its addresses, IPv4 first. A bare IP is already the title.
@@ -7507,7 +7508,7 @@ function renderTrafficIpList(rows, other, otherDown, total) {
             const MAX_IPS = 3;
             const parts = r.ips.slice(0, MAX_IPS);
             if (r.ips.length > MAX_IPS) parts.push(t('traffic_ip_more', { n: r.ips.length - MAX_IPS }));
-            subTxt = parts.join(' · ');
+            subTxt = [deviceName && r.mac, ...parts].filter(Boolean).join(' · ');
         }
         if (subTxt) {
             const sub = document.createElement('div');
@@ -7584,6 +7585,7 @@ function _tmonDevActions(mac, st) {
         b.onclick = fn;
         box.appendChild(b);
     };
+    add('traffic_rename_device', () => openTrafficDeviceName(mac));
     add(st.blocked ? 'traffic_unblock' : 'traffic_block', () => trafficBlockToggle(mac, st.blocked));
     add('traffic_limit', () => trafficSetLimit(mac));
     add('traffic_reset_one', () => trafficResetDevice(mac));

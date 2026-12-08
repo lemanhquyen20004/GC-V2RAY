@@ -858,6 +858,27 @@ final class KsuBridge {
         ShizukuHotspot.stop(activity, (code, out, err) -> deliver(callback, code, out, err));
     }
 
+    @JavascriptInterface
+    public void hotspotWifiConfiguration(String changes, String callback) {
+        if (callback == null || !CB_RE.matcher(callback).matches() || activity == null) return;
+        ShizukuHotspot.wifiConfiguration(activity, changes, (code, out, err) -> deliver(callback, code, out, err));
+    }
+
+    @JavascriptInterface
+    public void hotspotOpenSystemSettings() {
+        if (activity == null) return;
+        activity.runOnUiThread(() -> {
+            for (String action : new String[]{"android.settings.TETHER_SETTINGS",
+                    android.provider.Settings.ACTION_WIRELESS_SETTINGS, android.provider.Settings.ACTION_SETTINGS}) {
+                try {
+                    activity.startActivity(new android.content.Intent(action));
+                    return;
+                } catch (android.content.ActivityNotFoundException | SecurityException ignored) {
+                }
+            }
+        });
+    }
+
     private void deliver(String callback, int code, String out, String err) {
         final String js = "window['" + callback + "']&&window['" + callback + "'](" + code + ","
                 + JSONObject.quote(out) + "," + JSONObject.quote(err) + ")";

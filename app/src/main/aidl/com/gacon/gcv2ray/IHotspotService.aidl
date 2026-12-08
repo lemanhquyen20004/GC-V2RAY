@@ -41,4 +41,7 @@ interface IHotspotService {
     String stop() = 6;
 
     String getStatus() = 7;
+
+    /** Reads current settings when changes is empty, otherwise updates the saved hotspot. */
+    String wifiConfiguration(String changes) = 8;
 }

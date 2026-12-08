@@ -3647,3 +3647,58 @@ html.has-bg .category-group .config-item.selected:last-child::before,
 html.has-bg .category-group .config-item:last-child:hover::before {
     background: linear-gradient(to right, var(--md-primary) 3px, transparent 3px);
 }
+
+/* Hotspot configuration */
+.hotspot-configuration {
+    border: 1px solid var(--md-outline-variant);
+    border-radius: 14px;
+    margin: 12px 0;
+    background: var(--md-surface-2);
+}
+
+.hotspot-configuration summary {
+    padding: 14px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.hotspot-config-body {
+    display: grid;
+    gap: 14px;
+    padding: 0 14px 14px;
+}
+.hotspot-config-body form,
+.hotspot-config-body form label,
+.hotspot-config-system {
+    display: grid;
+    gap: 9px;
+    min-width: 0;
+}
+.hotspot-config-body form {
+    gap: 14px;
+}
+.hotspot-config-body input:not([type="checkbox"]),
+.hotspot-config-body select,
+#traffic-name-value {
+    width: 100%;
+    box-sizing: border-box;
+    min-height: 44px;
+}
+.hotspot-config-body .hotspot-config-check {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+}
+.hotspot-config-body [hidden] {
+    display: none;
+}
+.hotspot-config-system small, #hotspot-config-status {
+    color: var(--md-on-surface-variant);
+}
+#hotspot-config-status {
+    margin: 0;
+}
+#tab-hotspot .traffic-ip-addr,
+#tab-hotspot .traffic-ip-sub {
+    overflow-wrap: anywhere;
+}

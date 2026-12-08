@@ -43,6 +43,12 @@ Sau khi chọn chế độ, dán link sub hoặc cấu hình proxy, chọn node 
 - **Cài đặt nhanh** cho phép bật hoặc tắt proxy ngay trong Trung tâm điều khiển Android.
 - **Phát Wi-Fi và chia sẻ qua USB** cho thiết bị khác dùng kết nối proxy. Máy root có thể xem lưu lượng và giới hạn data tải lên theo thiết bị. Bạn có thể đặt số thiết bị tối đa nếu ROM hỗ trợ.
 
+### Thiết lập và quản lý thiết bị phát Wi-Fi
+
+Trong **Phát Wi-Fi → Thiết lập điểm phát Wi-Fi**, bạn có thể đổi tên mạng, mật khẩu, bảo mật, băng tần và chế độ ẩn SSID trên Android 11 trở lên khi ROM cho phép. Tắt điểm phát trước khi lưu. Nút **Mở cài đặt điểm phát của Android** dẫn tới các tùy chọn của điện thoại, gồm **Nhận dạng thiết bị** trên những ROM hỗ trợ.
+
+Mục lưu lượng hiển thị tên thiết bị khi Android cung cấp. Dùng **Đổi tên thiết bị** để đặt một tên dễ nhớ cho MAC đó. Giới hạn data và chặn thiết bị áp dụng theo MAC.
+
 ### Tương thích khi phát Wi-Fi
 
 Chế độ Root có đường định tuyến dự phòng khi ROM thiếu API chia sẻ mạng của Android. Khả năng hoạt động phụ thuộc vào ROM và kernel. Trên Android 8–10, đường dự phòng dùng giới hạn số thiết bị mặc định của Android.

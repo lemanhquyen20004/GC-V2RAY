@@ -32,6 +32,7 @@
     };
     var CLOSE_BTN = {
         'confirm-modal-overlay': 'confirm-modal-cancel',
+        'traffic-name-overlay': 'traffic-name-cancel',
         'traffic-limit-overlay': 'traffic-limit-cancel',
         'update-modal-overlay': 'update-modal-x',
         'ext-modal-overlay': 'ext-modal-cancel',          // Back = Deny

@@ -14,7 +14,7 @@
         <header>
             <div class="header-top-row">
                 <div style="min-width: 0; flex: 1;">
-                    <h1>GC V2Ray <span class="gc-version">v1.7</span></h1>
+                    <h1>GC V2Ray <span class="gc-version">v1.8</span></h1>
                 </div>
                 <div class="header-actions">
                 <div class="lang-switcher">
@@ -943,6 +943,53 @@
                     <label><span data-i18n="lbl_shizuku_status">Status</span><small id="shizuku-status-text" role="status">-</small></label>
                     <button type="button" class="btn btn-primary" id="shizuku-action-btn" onclick="shizukuShareAction()" data-i18n="hotspot_start_wifi">Turn on hotspot</button>
                 </div>
+                <details class="hotspot-configuration" id="hotspot-config" ontoggle="onHotspotConfigToggle()">
+                    <summary data-i18n="hotspot_config_title">Hotspot settings</summary>
+                    <div class="hotspot-config-body">
+                        <p id="hotspot-config-status" role="status" hidden></p>
+                        <form id="hotspot-config-form" onsubmit="event.preventDefault(); saveHotspotConfiguration()" hidden>
+                            <label for="hotspot-ssid">
+                                <span data-i18n="hotspot_ssid">Network name (SSID)</span>
+                                <input id="hotspot-ssid" type="text" maxlength="32" autocomplete="off" required>
+                            </label>
+                            <label for="hotspot-security">
+                                <span data-i18n="hotspot_security">Security</span>
+                                <select id="hotspot-security" onchange="updateHotspotPasswordField()">
+                                    <option value="1">WPA2-Personal</option>
+                                    <option value="2">WPA2/WPA3-Personal</option>
+                                    <option value="3">WPA3-Personal</option>
+                                    <option value="0" data-i18n="hotspot_open_network">Open network</option>
+                                </select>
+                            </label>
+                            <div id="hotspot-password-row">
+                                <label for="hotspot-password">
+                                    <span data-i18n="lbl_exposesocks_pass">Password</span>
+                                    <input id="hotspot-password" type="password" autocomplete="off" spellcheck="false">
+                                </label>
+                                <label class="hotspot-config-check">
+                                    <input type="checkbox" id="hotspot-password-visible" onchange="updateHotspotPasswordField()">
+                                    <span data-i18n="hotspot_show_password">Show password</span>
+                                </label>
+                            </div>
+                            <label for="hotspot-band">
+                                <span data-i18n="hotspot_band">AP band</span>
+                                <select id="hotspot-band">
+                                    <option value="1">2.4 GHz</option>
+                                    <option value="2">5 GHz</option>
+                                </select>
+                            </label>
+                            <label class="hotspot-config-check">
+                                <input type="checkbox" id="hotspot-hidden">
+                                <span data-i18n="hotspot_hidden">Hide SSID</span>
+                            </label>
+                            <button type="submit" class="btn btn-primary" id="hotspot-config-save" data-i18n="hotspot_config_save">Save hotspot settings</button>
+                        </form>
+                        <div class="hotspot-config-system">
+                            <small data-i18n="hotspot_config_rom">Device identification and other options depend on your phone.</small>
+                            <button type="button" class="btn btn-secondary" onclick="openHotspotSystemSettings()" data-i18n="hotspot_config_system">Open Android hotspot settings</button>
+                        </div>
+                    </div>
+                </details>
                 <form class="setting-item-row setting-item-column" id="hotspot-limit-form" onsubmit="event.preventDefault(); saveHotspotMaxClients()">
                     <label for="hotspot-max-clients">
                         <span data-i18n="hotspot_max_clients">Maximum connected devices</span>
@@ -1071,6 +1118,7 @@
     <script src="i18n.js"></script>
     <script src="vars.js"></script>
     <script src="main.js"></script>
+    <script src="hotspot-settings.js"></script>
     <script src="excludeapps.js"></script>
     <script src="external.js"></script>
     <script src="appsettings.js"></script>
@@ -1113,6 +1161,19 @@
         </div>
     </div>
     <!-- Traffic limit input (KSU webui does not support window.prompt()) -->
+    <div id="traffic-name-overlay" class="modal-overlay confirm-overlay" style="display:none">
+        <form class="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="traffic-name-title" onsubmit="event.preventDefault(); saveTrafficDeviceName()">
+            <h3 id="traffic-name-title" data-i18n="traffic_rename_device">Rename device</h3>
+            <label for="traffic-name-value" data-i18n="traffic_device_name">Device name</label>
+            <input id="traffic-name-value" type="text" autocomplete="off" maxlength="64">
+            <p class="ip-hunter-hint" data-i18n="traffic_name_hint">Clear the name to use the name reported by Android.</p>
+            <div class="confirm-actions">
+                <button type="button" class="btn btn-secondary" id="traffic-name-cancel" onclick="closeTrafficDeviceName()" data-i18n="confirm_cancel">Cancel</button>
+                <button type="submit" class="btn btn-primary" data-i18n="hotspot_config_save">Save</button>
+            </div>
+        </form>
+    </div>
+
     <div id="traffic-limit-overlay" class="modal-overlay confirm-overlay" style="display: none;">
         <div class="modal-window confirm-window">
             <div class="modal-body confirm-body">

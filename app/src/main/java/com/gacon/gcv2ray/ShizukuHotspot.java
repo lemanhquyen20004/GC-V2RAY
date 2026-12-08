@@ -164,7 +164,7 @@ final class ShizukuHotspot {
             o.put("detail", detail);
             o.put("code", errorCode);
             JSONObject r = remote;
-            for (String k : new String[]{"interface", "clientCount", "bytesUp", "bytesDown", "activeSince", "log"}) {
+            for (String k : new String[]{"interface", "clientCount", "clientNames", "bytesUp", "bytesDown", "activeSince", "log"}) {
                 if (r.has(k)) o.put(k, r.get(k));
             }
             o.put("busy", STARTING.equals(state));
@@ -239,6 +239,49 @@ final class ShizukuHotspot {
     static void start(final Context ctx, final String optionsJson, final Done done) {
         final Context app = ctx.getApplicationContext();
         EXEC.execute(() -> reply(done, doStart(app, optionsJson)));
+    }
+
+    static void wifiConfiguration(Context context, String changes, Done done) {
+        Context app = context.getApplicationContext();
+        EXEC.execute(() -> {
+            synchronized (OP) {
+                IHotspotService existing = service;
+                boolean temporary = existing == null || !existing.asBinder().pingBinder();
+                boolean rootBefore = viaRoot;
+                boolean adbBefore = viaAdb;
+                boolean routingBefore = viaRootRouting;
+                try {
+                    if (Build.VERSION.SDK_INT < 30 || (temporary && ACTIVE.equals(state))) {
+                        reply(done, fail("unsupported", ""));
+                        return;
+                    }
+                    if (temporary) {
+                        viaRoot = rootMode(app);
+                        viaRootRouting = viaRoot;
+                        viaAdb = viaRoot || !"ready".equals(shizukuState(app));
+                        if (viaAdb && !viaRoot && !AdbHelper.isPaired(app)) {
+                            reply(done, fail("unsupported", ""));
+                            return;
+                        }
+                    }
+                    IHotspotService helper = temporary ? bind(app) : existing;
+                    if (helper.getContractVersion() != HotspotService.CONTRACT_VERSION) {
+                        reply(done, fail("unsupported", ""));
+                        return;
+                    }
+                    reply(done, new Object[]{0, helper.wifiConfiguration(changes), ""});
+                } catch (Exception ignored) {
+                    reply(done, fail("unsupported", ""));
+                } finally {
+                    if (temporary && !ACTIVE.equals(state)) {
+                        unbind();
+                        viaRoot = rootBefore;
+                        viaAdb = adbBefore;
+                        viaRootRouting = routingBefore;
+                    }
+                }
+            }
+        });
     }
 
     static void stop(final Context ctx, final Done done) {
