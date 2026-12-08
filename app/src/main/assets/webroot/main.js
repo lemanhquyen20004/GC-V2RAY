@@ -9082,6 +9082,7 @@ function refreshShizukuShare() {
             n: info.clientCount || 0,
             up: _shizukuFmtBytes(info.bytesUp), down: _shizukuFmtBytes(info.bytesDown)
         });
+        if (info.backend === 'root_routing') msg += ' · ' + t('shizuku_root_routing_label');
         label = t('hotspot_stop_wifi');
     } else if (info.shizuku === 'not_installed' && !info.adbPaired && !info.root) {
         msg = t('shizuku_state_not_installed'); label = t('btn_shizuku_install');

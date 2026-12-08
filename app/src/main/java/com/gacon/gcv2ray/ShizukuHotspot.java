@@ -91,6 +91,7 @@ final class ShizukuHotspot {
     private static volatile boolean viaAdb;
     /** true: the app_process helper was started from the root shell (root mode, no pairing needed). */
     private static volatile boolean viaRoot;
+    private static volatile boolean viaRootRouting;
     private static volatile long engineCheckAt;
     private static volatile boolean engineCheckVal;
     private static IBinder.DeathRecipient adbDeath;
@@ -150,14 +151,14 @@ final class ShizukuHotspot {
         JSONObject o = new JSONObject();
         try {
             boolean root = rootMode(c);
-            o.put("supported", Build.VERSION.SDK_INT >= 30);
+            o.put("supported", root || Build.VERSION.SDK_INT >= 30);
             o.put("sdk", Build.VERSION.SDK_INT);
             o.put("root", root);
             o.put("shizuku", root ? "ready" : shizukuState(c));
             o.put("shizukuUid", root ? -1 : shizukuUid());
             o.put("adbPaired", root || AdbHelper.isPaired(c));
             o.put("adbTcp", !root && AdbBridge.isTcpMode(c));
-            o.put("backend", viaRoot ? "root" : viaAdb ? "adb" : "shizuku");
+            o.put("backend", viaRootRouting ? "root_routing" : viaRoot ? "root" : viaAdb ? "adb" : "shizuku");
             o.put("engineRunning", engineUp(c));
             o.put("state", state);
             o.put("detail", detail);
@@ -302,10 +303,13 @@ final class ShizukuHotspot {
             remote = new JSONObject();
             stopping = false;
             try {
-                if (Build.VERSION.SDK_INT < 30) throw new Failure("sdk", "Android 11 or newer is required");
+                viaRoot = rootMode(app);
+                viaRootRouting = false;
+                if (!viaRoot && Build.VERSION.SDK_INT < 30) {
+                    throw new Failure("sdk", "Android 11 or newer is required");
+                }
                 engineCheckAt = 0;                  // a fresh answer for the start
                 if (!engineUp(app)) throw new Failure("engine_off", "the proxy is not running");
-                viaRoot = rootMode(app);
                 if (viaRoot) {
                     // Root mode: the helper is started from the root shell, nothing to pair.
                     viaAdb = true;
@@ -318,50 +322,62 @@ final class ShizukuHotspot {
                     }
                 }
 
-                NonRootEnv.ensure(app);
-                IHotspotService svc = bind(app);
-                int contract = svc.getContractVersion();
-                if (contract != HotspotService.CONTRACT_VERSION) {
-                    throw new Failure("stale_helper", "app contract " + HotspotService.CONTRACT_VERSION
-                            + ", helper reports " + contract);
-                }
-                JSONObject compat = new JSONObject(svc.checkCompatibility());
-                if (!compat.optBoolean("ok")) {
-                    throw new Failure("compat_" + compat.optString("code"), compat.optString("reason"));
-                }
-
-                JSONObject st = new JSONObject(svc.prepare(optionsJson == null ? "{}" : optionsJson, LIFETIME));
-                remote = st;
-                if (!"PREPARED".equals(st.optString("state"))) {
-                    throw new Failure("failed", st.optString("detail"));
-                }
-
-                ParcelFileDescriptor tun = svc.getTunFd();
+                JSONObject options = new JSONObject(optionsJson == null || optionsJson.isEmpty() ? "{}" : optionsJson);
+                options.remove("rootRouting");
+                if (Build.VERSION.SDK_INT < 30) viaRootRouting = true;
                 try {
-                    startBridge(app, tun);
-                } finally {
+                    startSharing(app, options);
+                } catch (Exception preferredFailure) {
+                    if (!viaRoot || viaRootRouting) throw preferredFailure;
+                    String cleanup = teardown(app, STARTING, "", "");
+                    if (cleanup != null) throw new Failure("failed", cleanup);
+                    viaRootRouting = true;
                     try {
-                        tun.close();                // the bridge process inherited its own copy
-                    } catch (IOException ignored) {
+                        startSharing(app, options);
+                    } catch (Exception fallbackFailure) {
+                        throw new Failure("root_routing", fallbackFailure.getMessage());
                     }
                 }
-
-                st = new JSONObject(svc.activate());
-                remote = st;
-                if (!"ACTIVE".equals(st.optString("state"))) {
-                    throw new Failure("failed", st.optString("detail"));
-                }
-
                 state = ACTIVE;
-                detail = st.optString("detail");
+                detail = remote.optString("detail");
                 startPoller(app);
                 return new Object[]{0, "started\n", ""};
             } catch (Failure f) {
                 return finishFailed(app, f.code, f.getMessage());
             } catch (Throwable t) {
-                return finishFailed(app, "failed", t.getClass().getSimpleName() + ": " + t.getMessage());
+                return finishFailed(app, viaRootRouting ? "root_routing" : "failed",
+                        t.getClass().getSimpleName() + ": " + t.getMessage());
             }
         }
+    }
+
+    private static void startSharing(Context app, JSONObject options) throws Exception {
+        if (!viaRootRouting) NonRootEnv.ensure(app);
+        IHotspotService svc = bind(app);
+        int contract = svc.getContractVersion();
+        if (contract != HotspotService.CONTRACT_VERSION) {
+            throw new Failure("stale_helper", "app contract " + HotspotService.CONTRACT_VERSION
+                    + ", helper reports " + contract);
+        }
+        if (viaRootRouting) {
+            options.put("rootRouting", true);
+        } else {
+            JSONObject compat = new JSONObject(svc.checkCompatibility());
+            if (!compat.optBoolean("ok")) {
+                throw new Failure("compat_" + compat.optString("code"), compat.optString("reason"));
+            }
+        }
+
+        remote = new JSONObject(svc.prepare(options.toString(), LIFETIME));
+        String code = viaRootRouting ? "root_routing" : "failed";
+        if (!"PREPARED".equals(remote.optString("state"))) throw new Failure(code, remote.optString("detail"));
+        if (!viaRootRouting) {
+            try (ParcelFileDescriptor tun = svc.getTunFd()) {
+                startBridge(app, tun);
+            }
+        }
+        remote = new JSONObject(svc.activate());
+        if (!"ACTIVE".equals(remote.optString("state"))) throw new Failure(code, remote.optString("detail"));
     }
 
     private static Object[] finishFailed(Context app, String code, String why) {
@@ -372,7 +388,11 @@ final class ShizukuHotspot {
         } catch (Throwable ignored) {
         }
         JSONObject keep = remote;
-        teardown(app, ERROR, text, code);
+        String cleanup = teardown(app, ERROR, text, code);
+        if (cleanup != null) {
+            text = text == null || text.isEmpty() ? cleanup : text + "; " + cleanup;
+            detail = text;
+        }
         remote = keep;                      // the log lines stay visible after the failure
         return fail(code, text);
     }
@@ -455,7 +475,7 @@ final class ShizukuHotspot {
     private static IHotspotService bindViaAdb(Context app) throws Exception {
         IHotspotService svc;
         try {
-            svc = viaRoot ? AdbHelper.launchRoot(app) : AdbHelper.launch(app);
+            svc = viaRoot ? AdbHelper.launchRoot(app, viaRootRouting) : AdbHelper.launch(app);
         } catch (AdbHelper.AdbFailure f) {
             throw new Failure(f.code, f.getMessage());
         }

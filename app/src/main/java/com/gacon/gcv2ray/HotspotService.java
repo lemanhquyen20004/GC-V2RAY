@@ -14,6 +14,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
+import android.os.ResultReceiver;
 import android.util.Log;
 
 import org.json.JSONArray;
@@ -72,7 +73,7 @@ import java.util.regex.Pattern;
 public final class HotspotService extends IHotspotService.Stub {
 
     /** Bump together with the AIDL: the app refuses a service process built from other code. */
-    static final int CONTRACT_VERSION = 2;
+    static final int CONTRACT_VERSION = 3;
 
     private static final String TAG = "MagicHotspot";
     private static final String SHELL_PACKAGE = "com.android.shell";
@@ -121,6 +122,9 @@ public final class HotspotService extends IHotspotService.Stub {
     private boolean wantWifi = true;
     private boolean wantUsb = false;
     private int maxClients;
+    private boolean useRootRouting;
+    private RootHotspotRouting rootRouting;
+    private long[] rootCounterBaseline;
 
     private Object tunInterface;               // android.net.TestNetworkInterface
     private ParcelFileDescriptor tunFd;
@@ -181,7 +185,7 @@ public final class HotspotService extends IHotspotService.Stub {
     @Override
     public String prepare(String options, IBinder lifetime) {
         synchronized (lock) {
-            if (state != State.IDLE && state != State.ERROR) {
+            if ((state != State.IDLE && state != State.ERROR) || rootRouting != null) {
                 return statusLocked();
             }
             parseOptions(options);
@@ -191,13 +195,25 @@ public final class HotspotService extends IHotspotService.Stub {
             note("prepare: wifi=" + wantWifi + " usb=" + wantUsb + ", sdk " + Build.VERSION.SDK_INT
                     + ", " + Build.MANUFACTURER + " " + Build.MODEL);
             try {
-                JSONObject compat = new JSONObject(checkCompatibility());
-                if (!compat.optBoolean("ok")) {
-                    throw new IllegalStateException("not supported on this device: " + compat.optString("code"));
-                }
-                bringUpTun();
                 watchClient(lifetime);
                 installShutdownHook();
+                if (useRootRouting) {
+                    if (android.os.Process.myUid() != 0 || clientLifetime == null) {
+                        throw new IOException("the root helper or its lifetime Binder is unavailable");
+                    }
+                    if (!reportedDownstreams().isEmpty()) {
+                        throw new IOException("turn off existing Android tethering before starting kernel routing");
+                    }
+                    rootRouting = new RootHotspotRouting();
+                    rootRouting.prepare();
+                    interfaceName = RootHotspotRouting.TUN;
+                } else {
+                    JSONObject compat = new JSONObject(checkCompatibility());
+                    if (!compat.optBoolean("ok")) {
+                        throw new IllegalStateException("not supported on this device: " + compat.optString("code"));
+                    }
+                    bringUpTun();
+                }
                 state = State.PREPARED;
                 detail = "tun up: " + interfaceName;
                 note(detail + " (mtu " + TUN_MTU + ")");
@@ -231,19 +247,27 @@ public final class HotspotService extends IHotspotService.Stub {
             state = State.STARTING;
             detail = "starting the downstream";
             try {
-                // A stale flag from a killed session would make the next one fail in odd ways.
-                try {
-                    setPreferTestNetworks(false);
-                } catch (Throwable t) {
-                    note("could not clear the stale test-network preference: " + rootMessage(t));
+                if (rootRouting == null) {
+                    // A stale flag from a killed session would make the next one fail in odd ways.
+                    try {
+                        setPreferTestNetworks(false);
+                    } catch (Throwable t) {
+                        note("could not clear the stale test-network preference: " + rootMessage(t));
+                    }
+                    setPreferTestNetworks(true);
+                    preferSet = true;
+                    note("tethering now prefers test networks");
                 }
-                setPreferTestNetworks(true);
-                preferSet = true;
-                note("tethering now prefers test networks");
 
                 restartDownstream();
-                verifyUpstream(interfaceName);
-                note("upstream verified: " + interfaceName + " is the sole upstream");
+                if (rootRouting != null) {
+                    rootRouting.attach(rootDownstreams());
+                    rootCounterBaseline = rootClientCounters();
+                    note("root kernel routes verified for " + interfaceName);
+                } else {
+                    verifyUpstream(interfaceName);
+                    note("upstream verified: " + interfaceName + " is the sole upstream");
+                }
 
                 state = State.ACTIVE;
                 activeSince = System.currentTimeMillis();
@@ -423,7 +447,7 @@ public final class HotspotService extends IHotspotService.Stub {
                     if (si == stringCount - 1) v = null;                              // arg
                     else if (si == stringCount - 2) v = HotspotMain.METHOD_SEND_BINDER; // method
                     else if (si == authSlot) v = authority;
-                    else if (si == 0 && !hasAttr) v = "com.android.shell";           // callingPkg
+                    else if (si == 0 && !hasAttr) v = callerPackage();              // callingPkg
                     else v = null;                                                   // attributionTag / spare
                     a[k] = v;
                     si++;
@@ -432,7 +456,7 @@ public final class HotspotService extends IHotspotService.Stub {
                 } else if (c.getName().equals("android.content.AttributionSource")) {
                     Class<?> bc = Class.forName("android.content.AttributionSource$Builder");
                     Object b = bc.getConstructor(int.class).newInstance(android.os.Process.myUid());
-                    bc.getMethod("setPackageName", String.class).invoke(b, "com.android.shell");
+                    bc.getMethod("setPackageName", String.class).invoke(b, callerPackage());
                     a[k] = bc.getMethod("build").invoke(b);
                 }
             }
@@ -531,11 +555,13 @@ public final class HotspotService extends IHotspotService.Stub {
         wantWifi = true;
         wantUsb = false;
         maxClients = 0;
+        useRootRouting = false;
         try {
             JSONObject o = new JSONObject(options == null || options.isEmpty() ? "{}" : options);
             wantWifi = o.optBoolean("wifi", true);
             wantUsb = o.optBoolean("usb", false);
             maxClients = Math.max(0, o.optInt("maxClients", 0));
+            useRootRouting = o.optBoolean("rootRouting", false);
         } catch (JSONException ignored) {
         }
         if (!wantWifi && !wantUsb) wantWifi = true;
@@ -579,7 +605,7 @@ public final class HotspotService extends IHotspotService.Stub {
         if (shutdownHook != null) return;
         Thread hook = new Thread(() -> {
             try {
-                stopTethering(snapshotStarted());
+                stop();
             } catch (Throwable ignored) {
             }
         }, "mv-hotspot-exit");
@@ -613,6 +639,16 @@ public final class HotspotService extends IHotspotService.Stub {
         Set<Integer> types = snapshotStarted();
         if (!types.isEmpty()) {
             problem = releaseDownstream(types);
+        }
+        if (rootRouting != null) {
+            if (problem != null) return problem;
+            try {
+                rootRouting.release();
+                rootRouting = null;
+                rootCounterBaseline = null;
+            } catch (IOException e) {
+                return "could not remove the kernel routing rules: " + e.getMessage();
+            }
         }
         started.clear();
 
@@ -687,7 +723,11 @@ public final class HotspotService extends IHotspotService.Stub {
     private void startWatchdog() {
         stopWatchdog();
         final String expected = interfaceName;
-        Thread t = new Thread(() -> watchdogLoop(expected), "mv-hotspot-watchdog");
+        final RootHotspotRouting routing = rootRouting;
+        Thread t = new Thread(() -> {
+            if (routing == null) watchdogLoop(expected);
+            else watchRootRouting(routing);
+        }, "mv-hotspot-watchdog");
         t.setDaemon(true);
         watchdog = t;
         t.start();
@@ -745,6 +785,23 @@ public final class HotspotService extends IHotspotService.Stub {
         }
     }
 
+    private void watchRootRouting(RootHotspotRouting routing) {
+        while (watchdog == Thread.currentThread()) {
+            sleep(WATCHDOG_INTERVAL_MS);
+            synchronized (lock) {
+                if (watchdog != Thread.currentThread()) return;
+                try {
+                    routing.verify(rootDownstreams());
+                    refreshClients(observe());
+                } catch (IOException e) {
+                    watchdog = null;
+                    fail("root routing", e);
+                    return;
+                }
+            }
+        }
+    }
+
     private static boolean allEqual(List<String> names, String expected) {
         for (String n : names) if (!n.equals(expected)) return false;
         return true;
@@ -758,7 +815,12 @@ public final class HotspotService extends IHotspotService.Stub {
             o.put("state", state.name());
             o.put("detail", detail);
             o.put("interface", interfaceName == null ? JSONObject.NULL : interfaceName);
-            long[] traffic = interfaceName == null ? new long[]{0, 0} : readCounters(interfaceName);
+            long[] traffic = new long[2];
+            if (rootRouting != null && rootCounterBaseline != null) {
+                long[] current = rootClientCounters();
+                traffic[0] = Math.max(0, current[0] - rootCounterBaseline[0]);
+                traffic[1] = Math.max(0, current[1] - rootCounterBaseline[1]);
+            } else if (rootRouting == null && interfaceName != null) traffic = readCounters(interfaceName);
             o.put("bytesUp", traffic[0]);
             o.put("bytesDown", traffic[1]);
             o.put("clientCount", state == State.ACTIVE ? clientCount : 0);
@@ -794,6 +856,17 @@ public final class HotspotService extends IHotspotService.Stub {
         } catch (IOException | NumberFormatException ignored) {
         }
         return new long[]{0, 0};
+    }
+
+    private long[] rootClientCounters() {
+        long[] totals = new long[2];
+        for (String name : rootRouting.downstreams()) {
+            long[] counters = readCounters(name);
+            // Here we are reading the client-facing interface, so RX is upload.
+            totals[0] += counters[1];
+            totals[1] += counters[0];
+        }
+        return totals;
     }
 
     // ----------------------------------------------------- test network (hidden API)
@@ -963,20 +1036,28 @@ public final class HotspotService extends IHotspotService.Stub {
         // Stopping first makes the tethering stack re-run upstream selection. USB is only stopped
         // when it is up: stopping it with nothing running can reset the USB function.
         List<Integer> toStop = new ArrayList<>();
-        Set<Integer> up = tetheredTypes();
+        Set<Integer> up = currentTetheredTypes();
         for (int t : types) {
             if (t != TETHERING_USB || up.contains(TETHERING_USB)) toStop.add(t);
         }
         stopTethering(toStop);
 
         List<String> failures = new ArrayList<>();
+        Set<Integer> launched = new LinkedHashSet<>();
         for (int t : types) {
+            // A vendor can report failure and still asynchronously create a downstream.
+            if (rootRouting != null) {
+                synchronized (started) {
+                    started.add(t);
+                }
+            }
             String[] r = t == TETHERING_WIFI && wifiConfig != null
                     ? startViaWifiManager(wifiConfig) : startTethering(t);
             if ("ok".equals(r[0])) {
                 synchronized (started) {
                     started.add(t);
                 }
+                launched.add(t);
                 note(typeLabel(t) + " started");
             } else {
                 failures.add(typeLabel(t) + " did not start (" + r[1] + ")");
@@ -985,15 +1066,23 @@ public final class HotspotService extends IHotspotService.Stub {
                 }
             }
         }
-        if (snapshotStarted().isEmpty()) {
+        if (launched.isEmpty() || (rootRouting != null && wantWifi && !launched.contains(TETHERING_WIFI))) {
             throw new IllegalStateException(join(failures, "; "));
         }
         for (String f : failures) note(f);
 
         long deadline = System.currentTimeMillis() + DOWNSTREAM_SETTLE_MS;
-        Set<Integer> want = snapshotStarted();
+        Set<Integer> want = launched;
         while (System.currentTimeMillis() < deadline) {
-            Set<Integer> now = tetheredTypes();
+            Set<Integer> now = currentTetheredTypes();
+            if (rootRouting != null) {
+                if (now.containsAll(want)) {
+                    note("downstream tethered");
+                    return;
+                }
+                Thread.sleep(500);
+                continue;
+            }
             for (int t : want) {
                 if (wifiConfig != null && t != TETHERING_WIFI) continue;
                 if (now.contains(t)) {
@@ -1014,29 +1103,70 @@ public final class HotspotService extends IHotspotService.Stub {
 
     private void stopTethering(Collection<Integer> types) {
         if (types.isEmpty()) return;
-        try {
-            Method m = Class.forName("android.net.TetheringManager").getMethod("stopTethering", int.class);
-            Object mgr = tetheringManager();
-            for (int type : types) {
-                try {
-                    m.invoke(mgr, type);
-                } catch (Throwable t) {
-                    note("stopTethering(" + type + "): " + rootMessage(t));
+        for (int type : types) {
+            try {
+                if (useRootRouting && Build.VERSION.SDK_INT < 30) {
+                    Object manager = legacyConnectivityService();
+                    Class<?> service = Class.forName("android.net.IConnectivityManager");
+                    try {
+                        service.getMethod("stopTethering", int.class, String.class).invoke(manager, type, callerPackage());
+                    } catch (NoSuchMethodException e) {
+                        service.getMethod("stopTethering", int.class).invoke(manager, type);
+                    }
+                } else {
+                    Class.forName("android.net.TetheringManager").getMethod("stopTethering", int.class)
+                            .invoke(tetheringManager(), type);
                 }
+            } catch (Throwable t) {
+                note("stopTethering(" + type + "): " + rootMessage(t));
             }
-        } catch (Throwable t) {
-            note("stopTethering unavailable: " + rootMessage(t));
         }
         sleep(STOP_SETTLE_MS);
     }
 
     /** {"ok"|"fail", detail}. */
     private String[] startTethering(int type) {
+        if (useRootRouting && Build.VERSION.SDK_INT < 30) return startLegacyTethering(type);
         String[] viaTethering = startViaTetheringManager(type);
         if ("ok".equals(viaTethering[0]) || type != TETHERING_WIFI) return viaTethering;
         String[] viaWifi = startViaWifiManager(null);
         if ("ok".equals(viaWifi[0])) return viaWifi;
         return new String[]{"fail", "tethering[" + viaTethering[1] + "]; wifiManager[" + viaWifi[1] + "]"};
+    }
+
+    private static Object legacyConnectivityService() throws Exception {
+        IBinder binder = (IBinder) Class.forName("android.os.ServiceManager")
+                .getMethod("getService", String.class).invoke(null, Context.CONNECTIVITY_SERVICE);
+        if (binder == null) throw new IOException("Android connectivity service is unavailable");
+        return Class.forName("android.net.IConnectivityManager$Stub")
+                .getMethod("asInterface", IBinder.class).invoke(null, binder);
+    }
+
+    private String[] startLegacyTethering(int type) {
+        CountDownLatch done = new CountDownLatch(1);
+        int[] result = {-1};
+        ResultReceiver receiver = new ResultReceiver(new Handler(Looper.getMainLooper())) {
+            @Override
+            protected void onReceiveResult(int code, android.os.Bundle data) {
+                result[0] = code;
+                done.countDown();
+            }
+        };
+        try {
+            Class<?> service = Class.forName("android.net.IConnectivityManager");
+            Object manager = legacyConnectivityService();
+            try {
+                service.getMethod("startTethering", int.class, ResultReceiver.class, boolean.class, String.class)
+                        .invoke(manager, type, receiver, false, callerPackage());
+            } catch (NoSuchMethodException e) {
+                service.getMethod("startTethering", int.class, ResultReceiver.class, boolean.class)
+                        .invoke(manager, type, receiver, false);
+            }
+            if (!done.await(START_TIMEOUT_MS, TimeUnit.MILLISECONDS)) return new String[]{"fail", "timed out"};
+            return result[0] == 0 ? new String[]{"ok", "started"} : new String[]{"fail", "Android error " + result[0]};
+        } catch (Throwable t) {
+            return new String[]{"fail", rootMessage(t)};
+        }
     }
 
     private String[] startViaTetheringManager(int type) {
@@ -1103,6 +1233,7 @@ public final class HotspotService extends IHotspotService.Stub {
 
     /** Use the saved SSID, password and security mode with this session's connection limit. */
     private Object cappedWifiConfig() throws Exception {
+        if (Build.VERSION.SDK_INT < 30) throw new IOException("this Android version cannot apply the requested client limit");
         Object wifi = shell().getSystemService(Context.WIFI_SERVICE);
         if (wifi == null) throw new IllegalStateException("wifi service unavailable");
         Object saved = wifi.getClass().getMethod("getSoftApConfiguration").invoke(wifi);
@@ -1136,7 +1267,12 @@ public final class HotspotService extends IHotspotService.Stub {
         for (int attempt = 1; attempt <= DOWNSTREAM_STOP_ATTEMPTS; attempt++) {
             stopTethering(types);
             accepted = true;
-            Set<Integer> still = tetheredTypes();
+            Set<Integer> still;
+            try {
+                still = currentTetheredTypes();
+            } catch (IOException e) {
+                return "could not verify that Android stopped tethering: " + e.getMessage();
+            }
             boolean any = false;
             for (int t : types) any |= still.contains(t);
             if (!any) return null;
@@ -1186,7 +1322,7 @@ public final class HotspotService extends IHotspotService.Stub {
             "upstream network:", "mCurrentUpstream"};
     private static final Pattern INTERFACE_PATTERN = Pattern.compile(
             "\\b(testtun\\d+|wlan\\d+|rmnet[a-z_]*\\d*|eth\\d+|ap\\d+|swlan\\d+|ccmni\\d+|seth_\\w+|wwan\\d+|usb\\d+|rndis\\d+|ncm\\d+)\\b");
-    private static final Pattern TETHERED_STATE = Pattern.compile("^\\s*(\\w+)\\s+-\\s+TetheredState\\s+-");
+    private static final Pattern TETHERED_STATE = Pattern.compile("^\\s*([\\w.-]+)\\s+-\\s+TetheredState\\s+-");
     private static final Pattern USB_IFACE = Pattern.compile("^(rndis|ncm|usb)\\d*$");
     private static final Pattern UNSHARED_IFACE = Pattern.compile("^(bt-pan|eth\\d+)$");
     private static final Pattern CLIENTS = Pattern.compile("getConnectedClientList\\(\\)\\.size\\(\\):\\s*(\\d+)");
@@ -1249,6 +1385,50 @@ public final class HotspotService extends IHotspotService.Stub {
         return out;
     }
 
+    private Set<Integer> currentTetheredTypes() throws IOException {
+        if (rootRouting == null) return tetheredTypes();
+        Set<Integer> types = new LinkedHashSet<>();
+        for (String name : reportedDownstreams()) {
+            if (!UNSHARED_IFACE.matcher(name).matches()) types.add(downstreamType(name));
+        }
+        return types;
+    }
+
+    private Set<String> rootDownstreams() throws IOException {
+        Set<String> names = reportedDownstreams();
+        Set<Integer> wanted = snapshotStarted();
+        names.removeIf(name -> UNSHARED_IFACE.matcher(name).matches() || !wanted.contains(downstreamType(name)));
+        return names;
+    }
+
+    private static int downstreamType(String name) {
+        return USB_IFACE.matcher(name).matches() ? TETHERING_USB : TETHERING_WIFI;
+    }
+
+    private Set<String> reportedDownstreams() throws IOException {
+        Set<String> names = new LinkedHashSet<>();
+        try {
+            Object service = Build.VERSION.SDK_INT >= 30 ? tetheringManager() : legacyConnectivityService();
+            Class<?> owner = Class.forName(Build.VERSION.SDK_INT >= 30
+                    ? "android.net.TetheringManager" : "android.net.IConnectivityManager");
+            String[] interfaces = (String[]) owner.getMethod("getTetheredIfaces").invoke(service);
+            if (interfaces == null) throw new IOException("Android returned no tethering state");
+            java.util.Collections.addAll(names, interfaces);
+            return names;
+        } catch (Exception e) {
+            if (Build.VERSION.SDK_INT < 30) throw new IOException(rootMessage(e), e);
+        }
+        Observation observation = observe();
+        if (observation.timedOut || !observation.raw.contains("Tether state:")) {
+            throw new IOException("could not read Android's tethering interfaces");
+        }
+        for (String line : observation.raw.split("\n")) {
+            Matcher match = TETHERED_STATE.matcher(line);
+            if (match.find()) names.add(match.group(1));
+        }
+        return names;
+    }
+
     private void refreshClients(Observation tethering) {
         long now = System.currentTimeMillis();
         if (now - clientCountAt < 10_000) return;
@@ -1296,7 +1476,7 @@ public final class HotspotService extends IHotspotService.Stub {
             if (!exited) p.destroyForcibly();
             reader.join(500);
             synchronized (out) {
-                return new String[]{out.toString(), exited ? null : "timeout"};
+                return new String[]{out.toString(), !exited ? "timeout" : p.exitValue() == 0 ? null : "dumpsys failed"};
             }
         } catch (IOException e) {
             return new String[]{"", "io: " + e.getMessage()};
@@ -1333,6 +1513,10 @@ public final class HotspotService extends IHotspotService.Stub {
         return c.getClass().getSimpleName() + (m == null ? "" : ": " + m);
     }
 
+    private static String callerPackage() {
+        return android.os.Process.myUid() == 0 ? "root" : SHELL_PACKAGE;
+    }
+
     // ------------------------------------------------- shell-identity Context
 
     @SuppressLint({"PrivateApi", "DiscouragedPrivateApi"})
@@ -1359,11 +1543,11 @@ public final class HotspotService extends IHotspotService.Stub {
                 f.setAccessible(true);
                 Object current = f.get(rebased);
                 if (current == null) throw new IllegalStateException("mAttributionSource was null");
-                f.set(rebased, current.getClass().getMethod("withPackageName", String.class).invoke(current, SHELL_PACKAGE));
+                f.set(rebased, current.getClass().getMethod("withPackageName", String.class).invoke(current, callerPackage()));
             } else {
                 java.lang.reflect.Field f = rebased.getClass().getDeclaredField("mOpPackageName");
                 f.setAccessible(true);
-                f.set(rebased, SHELL_PACKAGE);
+                f.set(rebased, callerPackage());
             }
             return rebased;
         } catch (Exception e) {

@@ -26,16 +26,16 @@ interface IHotspotService {
     String checkCompatibility() = 2;
 
     /**
-     * Creates the TUN and registers it as a test network. {@code options} is JSON
-     * ({"wifi":bool,"usb":bool,"maxClients":int}); {@code lifetime} is a Binder owned by the app, when it dies the
-     * session is torn down. Returns the status JSON.
+     * Prepares the test network, or checks the running kernel tunnel for a root routing session.
+     * {@code options} is JSON ({"wifi":bool,"usb":bool,"maxClients":int,"rootRouting":bool}).
+     * The session ends when the app's {@code lifetime} Binder dies. Returns the status JSON.
      */
     String prepare(String options, IBinder lifetime) = 3;
 
-    /** A dup of the TUN fd. Valid between prepare() and stop(). */
+    /** A dup of the test network TUN fd. Kernel routing sessions use the root core's own TUN. */
     ParcelFileDescriptor getTunFd() = 4;
 
-    /** Makes tethering prefer the TUN and starts the downstream(s). Returns the status JSON. */
+    /** Starts the downstreams and connects them to the selected tunnel. Returns the status JSON. */
     String activate() = 5;
 
     String stop() = 6;

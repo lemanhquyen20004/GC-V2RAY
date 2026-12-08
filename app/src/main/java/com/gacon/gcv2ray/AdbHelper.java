@@ -21,6 +21,7 @@ import io.github.muntashirakon.adb.AdbStream;
 final class AdbHelper {
 
     static final String LOG_FILE = "/data/local/tmp/mv2r_hotspot.log";
+    private static final String ROOT_LOG_FILE = ModuleInstaller.DATADIR + "/hotspot-root.log";
     private static final long CONNECT_TIMEOUT_MS = 10_000;
     private static final long BINDER_TIMEOUT_S = 25;
 
@@ -110,9 +111,9 @@ final class AdbHelper {
      * Root mode: starts HotspotMain straight from the root shell, no pairing and no Wireless debugging.
      * The helper is dropped to the shell user (uid 2000) with `su 2000` so it runs exactly like the adb
      * variant (the tethering code expects "com.android.shell"); when that is not possible it simply runs
-     * as root, which the platform also accepts for every permission HotspotService needs.
+     * as root. The kernel routing backend needs the helper to retain UID 0.
      */
-    static IHotspotService launchRoot(Context app) throws Exception {
+    static IHotspotService launchRoot(Context app, boolean keepRoot) throws Exception {
         byte[] r = new byte[16];
         new SecureRandom().nextBytes(r);
         StringBuilder nonce = new StringBuilder();
@@ -121,18 +122,19 @@ final class AdbHelper {
         CompletableFuture<IBinder> binderFuture = HotspotBinderReceiver.expect(nonce.toString());
         try {
             String apk = app.getApplicationInfo().sourceDir;
-            String inner = "(CLASSPATH='" + apk + "' setsid app_process /system/bin"
+            String command = "(CLASSPATH=" + RootShell.sq(apk) + " setsid app_process /system/bin"
                     + " --nice-name=mv2r_hotspot " + HotspotMain.class.getName()
-                    + " " + app.getPackageName() + " " + nonce
-                    + " >" + LOG_FILE + " 2>&1 </dev/null &)";
-            String script = "rm -f " + LOG_FILE + "\n"
-                    + "INNER=" + RootShell.sq(inner) + "\n"
-                    + "U=$(su 2000 -c 'id -u' </dev/null 2>/dev/null)\n"
+                    + " " + app.getPackageName() + " " + nonce;
+            String shellCommand = command + " >" + LOG_FILE + " 2>&1 </dev/null &)";
+            String rootCommand = command + " >" + ROOT_LOG_FILE + " 2>&1 </dev/null &)";
+            String script = "umask 077\n"
+                    + (keepRoot ? "U=0\n" : "U=$(su 2000 -c 'id -u' </dev/null 2>/dev/null)\n")
                     + "if [ \"$U\" = 2000 ]; then\n"
-                    + "  su 2000 -c \"$INNER\" </dev/null\n"
+                    + "  rm -f " + LOG_FILE + "\n"
+                    + "  su 2000 -c " + RootShell.sq(shellCommand) + " </dev/null\n"
                     + "  echo launched uid=2000\n"
                     + "else\n"
-                    + "  sh -c \"$INNER\" </dev/null\n"
+                    + "  sh -c " + RootShell.sq(rootCommand) + " </dev/null\n"
                     + "  echo launched uid=$(id -u)\n"
                     + "fi\n";
             RootShell.Result res = RootShell.run(script, 20_000);
@@ -148,7 +150,8 @@ final class AdbHelper {
             IBinder binder = binderFuture.get(BINDER_TIMEOUT_S, TimeUnit.SECONDS);
             return IHotspotService.Stub.asInterface(binder);
         } catch (java.util.concurrent.TimeoutException e) {
-            throw new AdbFailure("adb_no_binder", "the helper started but never reported back; see " + LOG_FILE);
+            throw new AdbFailure("adb_no_binder", "the helper started but never reported back; see "
+                    + (keepRoot ? ROOT_LOG_FILE : LOG_FILE));
         } finally {
             HotspotBinderReceiver.cancel();
         }
