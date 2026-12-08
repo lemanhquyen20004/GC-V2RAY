@@ -1,0 +1,10 @@
+{
+  "version": "v1.6-dev.228",
+  "versionCode": 228,
+  "zipUrl": "https://raw.githubusercontent.com/lemanhquyen20004/GC-V2RAY/0600ec971b2318552ce2c4e77751b94844f4eb2f/GC-V2Ray-v1.6-dev.228-universal.apk",
+  "arch": {
+    "arm64-v8a": "https://raw.githubusercontent.com/lemanhquyen20004/GC-V2RAY/0600ec971b2318552ce2c4e77751b94844f4eb2f/GC-V2Ray-v1.6-dev.228-arm64-v8a.apk"
+  },
+  "notes": "Bản Dev đầu tiên của GC V2Ray. Kiểm tra và cài bản Dev mới từ mục Cập nhật trong ứng dụng.",
+  "sourceCommit": "ccae1bdad3bb529afdca2193d13d1709df8061e2"
+}
