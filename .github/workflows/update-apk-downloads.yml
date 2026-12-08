@@ -1,0 +1,46 @@
+name: Update README APK links
+
+on:
+  release:
+    types: [published, edited, unpublished, deleted]
+  push:
+    branches: [main]
+    paths:
+      - .github/scripts/update-apk-downloads.py
+      - .github/workflows/update-apk-downloads.yml
+  workflow_dispatch:
+  # Releases created by GITHUB_TOKEN and APKs on test branches may skip release events.
+  schedule:
+    - cron: '17 * * * *'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: readme-apk-downloads
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Refresh the download section
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git checkout --detach FETCH_HEAD
+            python3 .github/scripts/update-apk-downloads.py
+            if git diff --quiet -- README.md; then exit 0; fi
+            git add README.md
+            git commit -m 'Update the latest APK download links'
+            if git push origin HEAD:main; then exit 0; fi
+          done
+          exit 1

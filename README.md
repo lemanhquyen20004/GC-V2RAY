@@ -8,12 +8,15 @@ GC V2Ray là ứng dụng Android dùng Xray để kết nối proxy, quản lý
 
 Chọn **ARM64** nếu điện thoại dùng CPU ARM 64 bit. Chọn **Universal** nếu bạn chưa rõ kiến trúc thiết bị.
 
-| Phiên bản | ARM64 | Universal |
-| --- | --- | --- |
-| [v1.3 trên GitHub Releases](https://github.com/lemanhquyen20004/GC-V2RAY/releases/tag/gc-v2ray-v1.3) | [Tải APK](https://github.com/lemanhquyen20004/GC-V2RAY/releases/download/gc-v2ray-v1.3/GC-V2Ray-v1.3-arm64-v8a.apk) | [Tải APK](https://github.com/lemanhquyen20004/GC-V2RAY/releases/download/gc-v2ray-v1.3/GC-V2Ray-v1.3-universal.apk) |
-| [v1.4 để thử icon phím nhanh](https://github.com/lemanhquyen20004/GC-V2RAY/tree/gc-v2ray-v1.4-test-apk) | [Tải APK](https://raw.githubusercontent.com/lemanhquyen20004/GC-V2RAY/5c69c471e1103481c9f421840c9cb1c4ddded788/GC-V2Ray-v1.4-arm64-v8a.apk) | [Tải APK](https://raw.githubusercontent.com/lemanhquyen20004/GC-V2RAY/5c69c471e1103481c9f421840c9cb1c4ddded788/GC-V2Ray-v1.4-universal.apk) |
+<!-- latest-apk:start -->
+**Bản APK mới nhất · v1.4** từ nhánh tải thử.
 
-Bản thử v1.4 ở trên được build để kiểm tra icon **Cài đặt nhanh**. Phần định tuyến Wi-Fi dự phòng và thiết kế thông báo mới có trong mã nguồn nhánh [`main`](https://github.com/lemanhquyen20004/GC-V2RAY/tree/main).
+[**Tải APK ARM64**](https://raw.githubusercontent.com/lemanhquyen20004/GC-V2RAY/5c69c471e1103481c9f421840c9cb1c4ddded788/GC-V2Ray-v1.4-arm64-v8a.apk) · [**Tải APK Universal**](https://raw.githubusercontent.com/lemanhquyen20004/GC-V2RAY/5c69c471e1103481c9f421840c9cb1c4ddded788/GC-V2Ray-v1.4-universal.apk)
+
+[Xem bản này](https://github.com/lemanhquyen20004/GC-V2RAY/tree/gc-v2ray-v1.4-test-apk) · [Các bản phát hành](https://github.com/lemanhquyen20004/GC-V2RAY/releases)
+<!-- latest-apk:end -->
+
+Các nút tải tự cập nhật từ GitHub Releases và nhánh tải thử. [Xem mã nguồn mới nhất](https://github.com/lemanhquyen20004/GC-V2RAY/tree/main)
 
 ## Giao diện GC V2Ray
 
