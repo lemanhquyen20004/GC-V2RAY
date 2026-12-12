@@ -9,11 +9,11 @@ GC V2Ray là ứng dụng Android dùng Xray để kết nối proxy, quản lý
 Chọn **ARM64** nếu điện thoại dùng CPU ARM 64 bit. Chọn **Universal** nếu bạn chưa rõ kiến trúc thiết bị.
 
 <!-- latest-apk:start -->
-**Bản mới nhất trên GitHub Releases · v1.9**
+**Bản mới nhất trên GitHub Releases · v1.9.1**
 
-[**Tải APK ARM64**](https://github.com/lemanhquyen20004/GC-V2RAY/releases/download/gc-v2ray-v1.9/GC-V2Ray-v1.9-arm64-v8a.apk) · [**Tải APK Universal**](https://github.com/lemanhquyen20004/GC-V2RAY/releases/download/gc-v2ray-v1.9/GC-V2Ray-v1.9-universal.apk)
+[**Tải APK ARM64**](https://github.com/lemanhquyen20004/GC-V2RAY/releases/download/gc-v2ray-v1.9.1/GC-V2Ray-v1.9.1-arm64-v8a.apk) · [**Tải APK Universal**](https://github.com/lemanhquyen20004/GC-V2RAY/releases/download/gc-v2ray-v1.9.1/GC-V2Ray-v1.9.1-universal.apk)
 
-[Xem bản này](https://github.com/lemanhquyen20004/GC-V2RAY/releases/tag/gc-v2ray-v1.9) · [Các bản phát hành](https://github.com/lemanhquyen20004/GC-V2RAY/releases)
+[Xem bản này](https://github.com/lemanhquyen20004/GC-V2RAY/releases/tag/gc-v2ray-v1.9.1) · [Các bản phát hành](https://github.com/lemanhquyen20004/GC-V2RAY/releases)
 <!-- latest-apk:end -->
 
 Các nút tải tự cập nhật theo các APK đã đăng trong GitHub Releases. [Xem mã nguồn mới nhất](https://github.com/lemanhquyen20004/GC-V2RAY/tree/main)
