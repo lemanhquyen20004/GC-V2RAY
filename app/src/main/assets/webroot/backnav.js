@@ -35,6 +35,7 @@
         'traffic-name-overlay': 'traffic-name-cancel',
         'traffic-limit-overlay': 'traffic-limit-cancel',
         'update-modal-overlay': 'update-modal-x',
+        'test-log-overlay': 'test-log-x',
         'ext-modal-overlay': 'ext-modal-cancel',          // Back = Deny
         'access-help-overlay': 'access-help-close',
         'color-picker-modal': 'cp-cancel'

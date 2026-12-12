@@ -562,21 +562,17 @@ async function finalizeConfigDns(configStr) {
         const s1 = await resolveOutboundViaSystemDns(configStr);
         const s2 = await injectGatewayLocalHosts(s1);
         const k2 = hostKeys(s2);
-        const s3 = await injectLocalDnsHost(s2);
-        const k3 = hostKeys(s3);
-        const cfg = JSON.parse(s3);
+        const cfg = JSON.parse(s2);
         const meta = { v: 1 };
-        const gw = k3.filter(k => k === GATEWAY_LOCAL_HOST && !k0.includes(k));
-        const ld = k3.filter(k => (k === LOCAL_DNS_HOST || k === LOCAL_DNS_HOST_DOTTED) && !k2.includes(k));
+        const gw = k2.filter(k => k === GATEWAY_LOCAL_HOST && !k0.includes(k));
         if (gw.length) meta.gateway = gw;
-        if (ld.length) meta.localdns = ld;
         if (advSettings.dnsSystemResolveOutbound !== false) {
             const servers = _getOutboundResolverSpec();
             const domains = Array.from(new Set([..._collectOutboundDomains(cfg), ..._collectDnsServerDomains(cfg)]))
                 .filter(d => !k0.includes(d));          // a user / built-in entry always wins
             if (servers.length && domains.length) meta.resolve = { domains, servers };
         }
-        if (!meta.gateway && !meta.localdns && !meta.resolve) return s3;
+        if (!meta.gateway && !meta.resolve) return s2;
         cfg[DYN_DNS_KEY] = meta;
         return JSON.stringify(cfg);
     } catch (e) {
@@ -6280,16 +6276,16 @@ const TCPING_TIMEOUT_MS = 1000;
 const TCPING_CONCURRENCY = NODE_TEST_CONCURRENCY * 2;
 
 // "Check HTTP" = real delay, modelled on v2rayNG's RealPingWorkerService.startRealPing:
-//   1. TCP pre-check (1 s) of the node's server. A dead server is reported at once instead of
-//      starting xray and waiting out the probe. Skipped for UDP transports (hysteria2,
-//      wireguard, masque, kcp/quic, h3), exactly like v2rayNG skips hysteria2/wireguard/h3.
+//   1. No TCP pre-check: the HTTP probe alone decides. A server that does not answer a quick
+//      TCPing (slow handshake, CDN, resolver differences) can still carry traffic.
 //   2. An isolated xray with no inbound. Its `observatory` dials the test URL through the node's
 //      outbound by itself (routing bypassed) and `xhuskydg_helper obsprobe` reads the result over
 //      xray's gRPC API (`api.listen`, only ObservatoryService enabled). Observatory selectors
 //      match by tag PREFIX, so "proxy" also observes a chain's "proxy-hop1"; the result is picked
-//      by exact tag. The observatory (xray-core patched, see
-//      xray-core-observatory-second-request.patch) sends the probe request TWICE on one
-//      connection and reports the delay of the second, so TCP/TLS handshakes are not counted.
+//      by exact tag. The observatory (Xray fork commit "observatory: probe twice on one
+//      keep-alive connection", see docs/DEVELOPMENT.md §6.4) sends the probe request TWICE on one
+//      connection and reports the faster one, like v2rayNG's measureInstDelay, so the TCP / proxy /
+//      TLS handshakes are not counted.
 //      Each request has a 5 s timeout, so OBS_WAIT_MS leaves room for both plus xray start-up.
 //   3. The test URLs are v2rayNG's defaults (AppConfig.DELAY_TEST_URL / DELAY_TEST_URL2): an
 //      HTTPS generate_204, timed on the second request (no handshake). A single-node
@@ -6353,7 +6349,7 @@ function _resolveNodeConfigStr(node) {
 
 // Where the node's traffic first leaves the device: { host, port, udp } or null.
 // A chain's first hop is the one dialed directly, so that is the one tested.
-// udp = the transport is not TCP (TCPing does not apply and the real-delay pre-check is skipped).
+// udp = the transport is not TCP (TCPing does not apply).
 const _UDP_PROTOCOLS = ['wireguard', 'hysteria', 'masque'];
 const _UDP_NETWORKS = ['kcp', 'mkcp', 'quic', 'hysteria', 'masque'];
 function _nodeProbeTarget(cfg) {
@@ -6383,14 +6379,12 @@ function _nodeProbeTarget(cfg) {
     return { host, port, udp };
 }
 
-// The address(es) to time. With "Use system DNS resolver to resolve outbound domain" on, the
-// server domain is resolved the same way xray will resolve it (and the lookup is shared with
-// the probe that follows); the helper then times a handshake to those IPs. Otherwise — or when
-// nothing could be resolved — the helper resolves the name itself.
+// The IP address(es) to time, comma-separated, or '' when nothing could be resolved. tcping takes
+// IPs only, so the lookup always happens here: IP literal, then dns.hosts, then `dnsjson` against
+// explicit servers (whatever "Use system DNS resolver to resolve outbound domain" says).
 async function _resolveDialHosts(baseCfgStr, target) {
-    // Reserved local names (localdns, gateway.local, ...) are never looked up by the system
-    // resolver, neither here nor by the helper: map them to their known addresses, or to
-    // loopback, and hand the helper an IP only.
+    // Reserved local names (localdns, gateway.local, ...) are never looked up by a resolver:
+    // map them to their known addresses, or to loopback.
     if (_isReservedLocalName(target.host)) {
         const name = String(target.host).toLowerCase();
         let ips = [];
@@ -6405,18 +6399,23 @@ async function _resolveDialHosts(baseCfgStr, target) {
         }
         return (ips.length ? ips : ['127.0.0.1']).join(',');
     }
+    if (isIpAddr(target.host)) return target.host;
+    let name = target.host;
     try {
-        const cfg = JSON.parse(baseCfgStr);
-        if (cfg.dns && typeof cfg.dns === 'object') cfg.dns.hosts = { ...DEFAULT_DNS_HOSTS };
-        const out = await resolveOutboundViaSystemDns(JSON.stringify(cfg), {
-            cache: true,
-            timeoutMs: SYSDNS_PROBE_TIMEOUT_MS
-        });
-        const h = JSON.parse(out).dns?.hosts?.[target.host];
-        const ips = (Array.isArray(h) ? h : [h]).filter(x => typeof x === 'string' && /^[0-9a-fA-F:.]+$/.test(x));
+        const hosts = { ...DEFAULT_DNS_HOSTS, ...(JSON.parse(baseCfgStr).dns?.hosts || {}) };
+        const h = [].concat(hosts[name] || hosts[name.toLowerCase()] || []);
+        const ips = h.filter(x => typeof x === 'string' && isIpAddr(x));
         if (ips.length) return ips.join(',');
-    } catch (e) { /* fall through to the plain name */ }
-    return target.host;
+        if (typeof h[0] === 'string' && h[0].includes('.')) name = h[0];   // hosts alias to another domain
+    } catch (e) { /* resolve the name below */ }
+    // Remote WebUI: the browser has no dnsjson and no system DNS list. /api/tcping resolves names on
+    // the device (root: DnsRefresh.resolveForTcping, non-root: InetAddress), so hand it the name.
+    if (window.MV_REMOTE) return name;
+    let servers = _getOutboundResolverServers();
+    if (!servers.length) servers = _getSystemDnsServers();
+    const timeout = new Promise(r => setTimeout(() => r([]), SYSDNS_PROBE_TIMEOUT_MS));
+    const ips = await Promise.race([_resolveDomainCached(name, servers), timeout]);
+    return ips.slice(0, 8).join(',');                          // the remote API caps the list at 8
 }
 
 // One TCP handshake timed by `xhuskydg_helper tcping`. Returns ms (>= 1), or -1 on failure.
@@ -6471,6 +6470,16 @@ function _buildXrayTestInbound(baseCfgStr, slot, mode = 'socks', probeUrl = DELA
     }
     if (MV_NONROOT) _stripSockoptMarks(xrayConfigObj);
     return { testIp, testPort, tmpFile, configStr: JSON.stringify(xrayConfigObj) };
+}
+
+// Same DNS pins a real connect gets: the node's server domain, and `localdns` (the default
+// outbound-resolve server, which the probe xray cannot resolve without this entry).
+async function _pinProbeDns(configStr) {
+    const pinned = await resolveOutboundViaSystemDns(configStr, {
+        cache: true,
+        timeoutMs: SYSDNS_PROBE_TIMEOUT_MS
+    });
+    return injectLocalDnsHost(pinned);
 }
 
 // Builds the probe script. The spawned xray is bounded three ways: an explicit
@@ -6569,7 +6578,7 @@ function _restorePingResult(span, category, nodeId) {
 }
 
 // TCPing: one handshake to the node's server. UDP-based nodes have no TCP port to time -> N/A.
-async function _runTcping(node, show) {
+async function _runTcping(node, show, log) {
     let baseCfgStr, target;
     try {
         baseCfgStr = _resolveNodeConfigStr(node);
@@ -6577,7 +6586,10 @@ async function _runTcping(node, show) {
     } catch (e) { show("?", PING_RED); return; }
     if (!target || target.udp) { show("N/A", PING_MUTED); return; }
     const host = await _resolveDialHosts(baseCfgStr, target);
+    _logDial(log, target, host);
+    if (!host) { show("?", PING_RED); return; }
     const ms = await _tcpPing(host, target.port, TCPING_TIMEOUT_MS);
+    log(`tcping: ${ms >= 0 ? ms + 'ms' : 'failed'}`);
     if (ms >= 0) show(`${ms}ms`, PING_GREEN); else show("?", PING_RED);
 }
 
@@ -6595,10 +6607,7 @@ async function _runObsProbe(baseCfgStr, probeUrl) {
         // domain with the device DNS first and pin it in dns.hosts of the probe config
         // (same as before a normal connect). Best effort: on any failure the probe config
         // is used as-is.
-        const finalConfig = await resolveOutboundViaSystemDns(configStr, {
-            cache: true,
-            timeoutMs: SYSDNS_PROBE_TIMEOUT_MS
-        });
+        const finalConfig = await _pinProbeDns(configStr);
         const configB64 = utoa(finalConfig);
 
         // obsprobe prints lines of "<tag>\t<alive 0|1>\t<delay ms>" from the observatory.
@@ -6618,23 +6627,21 @@ async function _runObsProbe(baseCfgStr, probeUrl) {
     }
 }
 
-// Check HTTP (real delay): TCP pre-check, then the observatory probe (see the block comment above).
-async function _runRealDelay(node, show, fallback) {
+// Check HTTP (real delay): the observatory probe only, no TCPing (see the block comment above).
+async function _runRealDelay(node, show, fallback, log) {
     let baseCfgStr, target;
     try {
         baseCfgStr = _resolveNodeConfigStr(node);
         target = _nodeProbeTarget(JSON.parse(baseCfgStr));
     } catch (e) { show("?", PING_RED); return; }
 
-    if (target && !target.udp) {
-        const host = await _resolveDialHosts(baseCfgStr, target);
-        if (await _tcpPing(host, target.port, TCPING_TIMEOUT_MS) < 0) { show("?", PING_RED); return; }
-    }
+    if (target) log(`server: ${target.host}:${target.port}`);
 
     const urls = fallback ? [DELAY_TEST_URL, DELAY_TEST_URL2] : [DELAY_TEST_URL];
     let ms = -1;
     for (const url of urls) {
         ms = await _runObsProbe(baseCfgStr, url);
+        log(`http ${url}: ${ms >= 0 ? ms + 'ms' : 'failed'}`);
         if (ms >= 0) break;
     }
     if (ms >= 0) show(`${ms}ms`, PING_GREEN); else show("?", PING_RED);
@@ -6642,7 +6649,7 @@ async function _runRealDelay(node, show, fallback) {
 
 // Check IP: the egress address, fetched by the HTTP bridge through a throwaway socks inbound
 // (the observatory cannot return a body).
-async function _runIpCheck(node, show) {
+async function _runIpCheck(node, show, log) {
     let baseCfgStr;
     try { baseCfgStr = _resolveNodeConfigStr(node); } catch (e) { show("?", PING_RED); return; }
 
@@ -6654,13 +6661,10 @@ async function _runIpCheck(node, show) {
         } catch (e) { show("?", PING_RED); return; }
         const { testIp, testPort, tmpFile, configStr } = built;
 
-        const finalConfig = await resolveOutboundViaSystemDns(configStr, {
-            cache: true,
-            timeoutMs: SYSDNS_PROBE_TIMEOUT_MS
-        });
+        const finalConfig = await _pinProbeDns(configStr);
         const configB64 = utoa(finalConfig);
         const probe = await _startProbeXray(tmpFile, configB64);
-        if (!probe) { show("?", PING_RED); return; }
+        if (!probe) { log('xray: could not start'); show("?", PING_RED); return; }
         let ip = '';
         try {
             // xray needs a moment to open its inbound, so a refused connection is retried.
@@ -6671,6 +6675,7 @@ async function _runIpCheck(node, show) {
                     timeoutMs: 3000
                 });
                 ip = r.ok ? r.body.trim() : '';
+                if (!ip) log(`ip request #${i + 1}: ${r.error || 'HTTP ' + r.status}`);
                 if (!ip && i < 3) await _sleep(500);
             }
         } finally {
@@ -6689,21 +6694,49 @@ async function _execNodeProbe(node, category, mode, opts = {}) {
     const key = _pingKey(category, node.id);
     const run = ++_probeRunCounter;
     _probeRun.set(key, run);
+    const log = opts.log ? (line) => opts.log.push('  ' + line) : () => {};
     const show = (text, color) => {
+        if (text !== "...") log(`=> ${text}`);
         if (_probeRun.get(key) === run) _setPingResult(category, node.id, text, color);
     };
     show("...", PING_MUTED);
     try {
-        if (mode === 'tcp') await _runTcping(node, show);
-        else if (mode === 'http') await _runRealDelay(node, show, !!opts.fallback);
-        else await _runIpCheck(node, show);
+        if (mode === 'tcp') await _runTcping(node, show, log);
+        else if (mode === 'http') await _runRealDelay(node, show, !!opts.fallback, log);
+        else await _runIpCheck(node, show, log);
     } catch (e) {
         console.warn('[probe] failed', mode, e);
+        log(`error: ${e && e.message || e}`);
         show("?", PING_RED);
     }
 }
 
 const _TEST_TOAST_KEY = { tcp: 'toast_tcping', http: 'toast_check_http', ip: 'toast_check_ip' };
+
+const _TEST_LOG_MODE_KEY = { tcp: 'menu_tcping', http: 'menu_check_http', ip: 'menu_check_ip' };
+
+// What is about to be dialed.
+function _logDial(log, target, host) {
+    log(`server: ${target.host}:${target.port}`);
+    log(host ? `resolve: ${host}` : 'resolve: failed');
+}
+
+function showTestLog(title, text) {
+    document.getElementById('test-log-title').textContent = title;
+    document.getElementById('test-log-body').textContent = text;
+    document.getElementById('test-log-overlay').style.display = 'flex';
+}
+
+function closeTestLog() {
+    document.getElementById('test-log-overlay').style.display = 'none';
+}
+
+function copyTestLog() {
+    navigator.clipboard.writeText(document.getElementById('test-log-body').textContent).then(
+        () => showToast(t('testlog_copied'), 'success'),
+        () => showToast(t('toast_log_copy_fail'), 'error')
+    );
+}
 
 // Whole category. A category already running the same test is left alone.
 async function _pingCategory(category, mode) {
@@ -6714,8 +6747,12 @@ async function _pingCategory(category, mode) {
     _runningCategoryTests.add(guard);
     try {
         const limit = mode === 'tcp' ? TCPING_CONCURRENCY : NODE_TEST_CONCURRENCY;
-        await parallelWithLimit(catData.nodes.filter(n => !_isGroupNode(n)), limit,
-            (node) => _execNodeProbe(node, category, mode, { fallback: false }));
+        // One buffer per node, so concurrent tests do not interleave their lines.
+        const nodes = catData.nodes.filter(n => !_isGroupNode(n));
+        const logs = nodes.map(n => [`[${n.remark || n.name || n.id}]`]);
+        await parallelWithLimit(nodes.map((node, i) => ({ node, log: logs[i] })), limit,
+            ({ node, log }) => _execNodeProbe(node, category, mode, { fallback: false, log }));
+        return logs.map(l => l.join('\n')).join('\n\n');
     } finally {
         _runningCategoryTests.delete(guard);
     }
@@ -6727,7 +6764,8 @@ async function runCategoryTest(event, category, mode) {
     closeAllMenus();
     if (_runningCategoryTests.has(mode + '\u0000' + category)) return;
     showToast(`${t(_TEST_TOAST_KEY[mode])}${category}...`, 'info');
-    await _pingCategory(category, mode);
+    const log = await _pingCategory(category, mode);
+    if (log) showTestLog(`${t(_TEST_LOG_MODE_KEY[mode])} - ${category}`, log);
 }
 
 async function runNodeTest(event, category, nodeId, mode) {
@@ -6808,7 +6846,8 @@ async function _fetchNodeLoc(node) {
     // A dead server fails fast instead of starting xray and waiting out the request.
     if (target && !target.udp) {
         const host = await _resolveDialHosts(baseCfgStr, target);
-        if (await _tcpPing(host, target.port, TCPING_TIMEOUT_MS * 2) < 0) return '';
+        // unresolved here -> no pre-check, xray may still resolve it with its own DNS
+        if (host && await _tcpPing(host, target.port, TCPING_TIMEOUT_MS * 2) < 0) return '';
     }
 
     const slot = await _acquireTestSlot();
@@ -6816,10 +6855,7 @@ async function _fetchNodeLoc(node) {
         let built;
         try { built = _buildXrayTestInbound(baseCfgStr, slot, 'socks'); } catch (e) { return ''; }
         const { testIp, testPort, tmpFile, configStr } = built;
-        const finalConfig = await resolveOutboundViaSystemDns(configStr, {
-            cache: true,
-            timeoutMs: SYSDNS_PROBE_TIMEOUT_MS
-        });
+        const finalConfig = await _pinProbeDns(configStr);
         const configB64 = utoa(finalConfig);
         const probe = await _startProbeXray(tmpFile, configB64);
         if (!probe) return '';
@@ -7846,6 +7882,7 @@ function stopLatencyMonitor() {
     const dot = document.getElementById('latency-status-dot');
     dot && dot.classList.remove('live');
     renderNetworkInterfaceInfo('');
+    try { if (MV_NONROOT && window.ksu && typeof ksu.latencyProbeReset === 'function') ksu.latencyProbeReset(); } catch (e) { /* older APK */ }
     execShell(`${MODDIR}/bin/xhuskydg_helper proxy_control stop_monitor_latency`, () => {});
 }
 
@@ -7886,24 +7923,39 @@ function stopLatencyPolling() {
 const _LATENCY_ADDR_SPLIT_MARKER = '___ADDR_INFO_SPLIT___';
 
 // Non-root has no backend probe loop (no service.sh / latency.c), so the UI probes xray's SOCKS
-// inbound itself on every tick. A probe can take up to --max-time, longer than the tick, hence
-// the in-flight guard.
+// inbound itself on every tick. Like latency.c (and v2rayNG's measureDelay), ksu.latencyProbe keeps
+// one connection through the proxy open and times only the request on it, so the proxy handshake
+// to the node is not counted. A probe can take longer than the tick, hence the in-flight guard.
+// Remote mode / an older APK without the bridge call falls back to a fresh request per tick.
 let _latencyBusy = false;
 
-function pollLatencyNonRoot() {
-    if (_latencyBusy) return;
-    _latencyBusy = true;
-    httpRequest({
+function _latencyProbeKeepAlive() {
+    return new Promise((resolve) => {
+        const cbId = `cb_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`;
+        window[cbId] = (ms) => { delete window[cbId]; resolve(typeof ms === 'number' && ms > 0 ? ms : null); };
+        try { ksu.latencyProbe(SOCKS_TEST_ADDR, SOCKS_TEST_PORT, cbId); }
+        catch (e) { delete window[cbId]; resolve(null); }
+    });
+}
+
+function _latencyProbeFresh() {
+    return httpRequest({
         url: 'http://gstatic.com/generate_204',
         socks: `${SOCKS_TEST_ADDR}:${SOCKS_TEST_PORT}`,
         schemes: 'http',
         maxRedirects: 0,
         timeoutMs: 3000,
         failOnError: false
-    }).then((res) => {
+    }).then((res) => (res.ok && res.ttfbMs > 0) ? res.ttfbMs : null);   // time to first byte
+}
+
+function pollLatencyNonRoot() {
+    if (_latencyBusy) return;
+    _latencyBusy = true;
+    const keepAlive = !!(window.ksu && typeof ksu.latencyProbe === 'function');
+    (keepAlive ? _latencyProbeKeepAlive() : _latencyProbeFresh()).then((ms) => {
             _latencyBusy = false;
             if (!_isLatencyTabActive() || document.hidden) return;   // left the tab meanwhile
-            const ms = (res.ok && res.ttfbMs > 0) ? res.ttfbMs : null;   // time to first byte
             _latencySamples.push({ ms });
             if (_latencySamples.length > LATENCY_MAX_SAMPLES) _latencySamples.shift();
             const dot = document.getElementById('latency-status-dot');

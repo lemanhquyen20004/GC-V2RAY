@@ -33,6 +33,8 @@ final class RemoteRootEngine implements RemoteEngine {
             File ip = new File(geo, "geoip.dat"), site = new File(geo, "geosite.dat");
             return ip.length() > 0 && site.length() > 0 ? geo : new File(moddir, "bin");
         });
+        // this daemon is uid 0, which the tun rules capture: without this a probe goes through the running proxy
+        this.probes.runAsXrayUid = true;
     }
 
     @Override public String mode() { return "root"; }
@@ -42,10 +44,25 @@ final class RemoteRootEngine implements RemoteEngine {
     @Override public String socksLoopback() { return "127.17.1.3:808"; }
 
     @Override
+    public Result resolve(String host) {
+        File helper = new File(moddir, "bin/xhuskydg_helper");
+        Object r = RemoteReflect.call("DnsRefresh", "resolveForTcping", new Class<?>[]{File.class, String.class}, helper, host);
+        String ips = r instanceof String ? (String) r : "";
+        return new Result(ips.isEmpty() ? 1 : 0, ips, "");
+    }
+
+    @Override
     public Result tcping(String hosts, int port, int timeoutMs) {
         // The helper marks its socket with the FWMARK of xray's own outbound sockets, so the probe leaves through the
         // real interface and does not measure the tunnel. Arguments are already validated; there is no shell.
-        Result r = exec(timeoutMs + 4_000L, new File(moddir, "bin/xhuskydg_helper").getPath(), "tcping", hosts,
+        // The applet takes IP literals only (it never resolves), so node domains are resolved first through the
+        // system DNS (DnsRefresh needs the Android framework: called by name). Resolution is outside the timing.
+        File helper = new File(moddir, "bin/xhuskydg_helper");
+        Object resolved = RemoteReflect.call("DnsRefresh", "resolveForTcping", new Class<?>[]{File.class, String.class},
+                helper, hosts);
+        String ips = resolved instanceof String ? (String) resolved : hosts;
+        if (ips.isEmpty()) return new Result(1, "-1", "cannot resolve " + hosts);
+        Result r = exec(timeoutMs + 4_000L, helper.getPath(), "tcping", ips,
                 String.valueOf(port), String.valueOf(timeoutMs));
         String[] lines = r.out.trim().split("\n");
         return new Result(r.code, lines.length == 0 ? "-1" : lines[lines.length - 1].trim(), r.err);
