@@ -330,7 +330,8 @@ static unsigned long net_sig(const char *act)
             char *nl = strchr(line, '\n');
             next = nl ? nl + 1 : line + strlen(line);
             if (nl) *nl = 0;                                /* t is our own heap copy: terminate this line in place */
-            bool skip = !strncmp(line, "    inet6 ", 11) &&
+            static const char inet6_prefix[] = "    inet6 ";
+            bool skip = !strncmp(line, inet6_prefix, sizeof inet6_prefix - 1) &&
                         (!v6 || strstr(line, " temporary") || strstr(line, " tentative"));
             if (skip) continue;
             for (const char *p = line; *p; p++) h = h * 33 + (unsigned char)*p;
