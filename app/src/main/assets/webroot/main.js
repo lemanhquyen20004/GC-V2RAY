@@ -1013,7 +1013,7 @@ function applyRunModeUi() {
         nmDesc.setAttribute('data-i18n', 'desc_networkmode_nonroot');
         nmDesc.textContent = t('desc_networkmode_nonroot');
     }
-    ['set-upstreamiface', 'set-enableipv6ula', 'set-allowtether',
+    ['set-upstreamiface', 'set-rootengine', 'set-enableipv6ula', 'set-allowtether',
      'set-bypassvpn', 'set-bypassiface', 'set-bypassiface-list'].forEach(id => {
         const el = document.getElementById(id);
         if (!el) return;
@@ -5053,6 +5053,7 @@ function bindSettingsToFormView() {
     refreshUpstreamIfaceOptions(advSettings.upstreamIface);
     document.getElementById('set-allowtether').checked = advSettings.allowTether !== false;
     document.getElementById('hotspot-max-clients').value = savedHotspotMaxClients();
+    document.getElementById('set-rootengine').value = advSettings.rootEngine === 'bpf2socks' ? 'bpf2socks' : 'tun';
     document.getElementById('set-bypassvpn').checked = advSettings.bypassVpnService !== false;
     migrateLanBypassSetting();
     renderLanBypassList();
@@ -5149,6 +5150,8 @@ function saveNetworkSettingsForm() {
     advSettings.upstreamIface = sanitizeUpstreamIface(document.getElementById('set-upstreamiface').value);
     advSettings.enableIPv6 = document.getElementById('set-enableipv6').checked;
     advSettings.enableIPv6ULA = document.getElementById('set-enableipv6ula').checked;
+    advSettings.allowTether = document.getElementById('set-allowtether').checked;
+    advSettings.rootEngine = document.getElementById('set-rootengine').value;
     advSettings.bypassVpnService = document.getElementById('set-bypassvpn').checked;
     advSettings.lanProxyCidrs = collectLanProxyCidrs();
     delete advSettings.includeLan;
@@ -5171,6 +5174,7 @@ function saveNetworkSettingsForm() {
 function sanitizeUpstreamIface(raw) {
     const v = String(raw || '').trim();
     if (!v || v.toLowerCase() === 'auto') return 'auto';
+    if (v === 'auto_workaround') return v;
     return /^[A-Za-z0-9_.-]{1,15}$/.test(v) ? v : 'auto';
 }
 
@@ -5188,8 +5192,12 @@ function refreshUpstreamIfaceOptions(selected, onBuilt) {
         auto.value = 'auto';
         auto.textContent = t('upstream_iface_auto');
         sel.appendChild(auto);
+        const workaround = document.createElement('option');
+        workaround.value = 'auto_workaround';
+        workaround.textContent = t('upstream_iface_auto_workaround');
+        sel.appendChild(workaround);
         const list = names.slice();
-        if (want !== 'auto' && !present.has(want)) list.push(want);
+        if (want !== 'auto' && want !== 'auto_workaround' && !present.has(want)) list.push(want);
         list.forEach(name => {
             const o = document.createElement('option');
             o.value = name;

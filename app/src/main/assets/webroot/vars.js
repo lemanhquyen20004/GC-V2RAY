@@ -150,6 +150,9 @@ let advSettings = {
     networkMode: 0,
     allowTether: true,
     // Hotspot tab. The app also reads these preferences when auto-sharing starts.
+    rootEngine: "tun",
+    bpfToken: "",
+    // Network tab, "Share proxy via Shizuku" (non-root only). Read by the app (NonRootEnv.settings).
     shizukuShareWifi: true,
     shizukuShareUsb: false,
     shizukuShareAuto: false,
@@ -585,5 +588,6 @@ const ABOUT_LINKS = {
     website: ABOUT_WEBSITE_URL,
     xray: "https://github.com/XTLS/Xray-core",
     openxtun: "https://github.com/vincentng295/openxtun",
-    curl: "https://github.com/vvb2060/curl-android"
+    curl: "https://github.com/vvb2060/curl-android",
+    bpf2socks: "https://github.com/Asterisk4Magisk/bpf2socks"
 };
