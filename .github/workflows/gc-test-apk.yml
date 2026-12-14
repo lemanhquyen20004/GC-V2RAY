@@ -26,7 +26,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0'
           ndk="${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-}}"
           test -d "$ndk/toolchains/llvm/prebuilt"
           echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"

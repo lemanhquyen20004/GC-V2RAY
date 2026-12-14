@@ -6,6 +6,8 @@ GC V2Ray là ứng dụng Android dùng Xray để kết nối proxy, quản lý
 
 ## Tải APK
 
+**Từ v1.10.0, GC V2Ray dùng khóa ký mới.** Nếu đang dùng v1.9.1 hoặc bản cũ hơn, hãy xuất cấu hình ra ngoài ứng dụng trước khi gỡ bản cũ. Cài bản mới rồi nhập lại cấu hình.
+
 Chọn **ARM64** nếu điện thoại dùng CPU ARM 64 bit. Chọn **Universal** nếu bạn chưa rõ kiến trúc thiết bị.
 
 <!-- latest-apk:start -->
