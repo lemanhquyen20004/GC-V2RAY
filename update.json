@@ -1,6 +1,10 @@
 {
-  "version": "v0.0.6 & Xray-core@v26.9.30",
-  "versionCode": 174,
-  "zipUrl": "https://github.com/lemanhquyen20004/V2Ray-Magic/releases/download/v0.0.6/magic_v2ray-v0.0.6___Xray-core%40v26.9.30-universal.zip",
-  "changelog": "https://github.com/lemanhquyen20004/V2Ray-Magic/releases/tag/v0.0.6"
+  "version": "v1.10.0",
+  "versionCode": 235,
+  "zipUrl": "https://github.com/lemanhquyen20004/GC-V2RAY/releases/download/gc-v2ray-v1.10.0/GC-V2Ray-v1.10.0-universal.apk",
+  "arch": {
+    "arm64-v8a": "https://github.com/lemanhquyen20004/GC-V2RAY/releases/download/gc-v2ray-v1.10.0/GC-V2Ray-v1.10.0-arm64-v8a.apk"
+  },
+  "changelog": "https://github.com/lemanhquyen20004/GC-V2RAY/releases/tag/gc-v2ray-v1.10.0",
+  "notes": "**Quan trọng — thay đổi khóa ký từ v1.10.0.** Android không cho phép cài đè lên v1.9.1 hoặc bản cũ dùng khóa trước. Hãy xuất cấu hình và lưu bản sao bên ngoài ứng dụng trước khi gỡ bản cũ, sau đó cài bản mới và nhập lại cấu hình. Gỡ ứng dụng có thể xóa dữ liệu.\n\nGC V2Ray v1.10.0 bổ sung hai tùy chọn cho chế độ root.\n\n- **bpf2socks (thử nghiệm)** chuyển hướng TCP và UDP qua eBPF. TUN vẫn là mặc định. Nếu kernel không hỗ trợ hoặc cầu nối không khởi động được, engine dừng. Chọn lại TUN và khởi động lại.\n- **Auto (Workaround)** ghim Xray vào giao diện mạng vật lý do Android cung cấp trên ROM bị lỗi định tuyến. Xray có thể dùng mạng hiện tại hoặc mạng gần nhất làm đường dự phòng.\n- IPv6 ULA decoy hỗ trợ cả hai engine root. Kết nối IPv6 của Xray vẫn cần mạng có IPv6 gốc.\n- WireGuard mặc định dùng ngăn xếp TCP/IP trong Xray với noKernelTun.\n\nKhi dùng bpf2socks, hãy khởi động lại engine sau khi thay đổi Exclude Apps. ICMP không qua proxy. Phát Wi-Fi qua tc filter còn thử nghiệm.\n\nChọn ARM64 cho điện thoại ARM 64 bit hoặc Universal nếu chưa rõ kiến trúc máy."
 }
