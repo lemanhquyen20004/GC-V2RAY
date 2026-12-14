@@ -1,5 +1,7 @@
 name: GC V2Ray - Test APK
 on:
+  push:
+    branches: ['test/gc-mobile-hotspot']
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,6 +35,10 @@ jobs:
         run: |
           for f in app/src/main/assets/webroot/*.js; do node --check "$f"; done
           node .github/scripts/check-i18n.js
+      - name: Check mobile routing rules
+        run: |
+          gcc -std=gnu11 -D_GNU_SOURCE -ffunction-sections -fdata-sections -Wl,--gc-sections -o /tmp/test_mobile_nd native/tests/test_mobile_nd.c
+          /tmp/test_mobile_nd
       - name: Build APKs using original build script and debug signing
         run: bash build.sh
       - name: Upload test APK for ARM64

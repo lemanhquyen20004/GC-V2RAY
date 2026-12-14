@@ -5051,7 +5051,7 @@ function bindSettingsToFormView() {
 
     document.getElementById('set-networkmode').value = advSettings.networkMode ?? 0;
     refreshUpstreamIfaceOptions(advSettings.upstreamIface);
-    document.getElementById('set-allowtether').checked = advSettings.allowTether !== false;
+    document.getElementById('set-allowtether').checked = advSettings.allowTether === true;
     document.getElementById('hotspot-max-clients').value = savedHotspotMaxClients();
     document.getElementById('set-rootengine').value = advSettings.rootEngine === 'bpf2socks' ? 'bpf2socks' : 'tun';
     document.getElementById('set-bypassvpn').checked = advSettings.bypassVpnService !== false;
@@ -9249,7 +9249,7 @@ function saveHotspotTether(input) {
         input.disabled = false;
         if (errno !== 0) {
             advSettings.allowTether = previous;
-            input.checked = previous !== false;
+            input.checked = previous === true;
             showToast(t('hotspot_save_failed'), 'error');
             return;
         }
@@ -9364,8 +9364,46 @@ function shizukuShareAction() {
         usb: document.getElementById('set-shizuku-usb').checked,
         maxClients: savedHotspotMaxClients()
     });
+    startHotspotOnce(k, opts, info.root);
+}
+
+async function repairRootSharing(k, opts) {
+    const input = document.getElementById('set-allowtether');
+    const control = MODDIR + '/bin/xhuskydg_helper proxy_control ';
+    const finish = (error) => {
+        input.disabled = false;
+        _hotspotActionPending = false;
+        if (error) showToast(t(error), 'error');
+        refreshShizukuShare();
+    };
+    input.disabled = true;
+    if (!await showConfirm(t('hotspot_repair'))) return finish();
+    if (extState().active) return finish('hotspot_repair_failed');
+    if (await execShellAsync(control + 'status') !== 'running') return finish('shizuku_err_engine_off');
+    const settings = { ...advSettings, allowTether: true };
+    writeFileB64(SETTINGS_FILE, utoa(JSON.stringify(settings)), (_out, _err, code) => {
+        if (code !== 0) return finish('hotspot_save_failed');
+        advSettings.allowTether = input.checked = true;
+        if (extState().active) return finish('hotspot_repair_failed');
+        showLoading(t('toast_reload_xray'));
+        execShell(control + 'restart', async (_stdout, _stderr, errno) => {
+            const running = errno === 0 && await execShellAsync(control + 'status') === 'running';
+            hideLoading();
+            if (!running || extState().active) return finish('hotspot_repair_failed');
+            input.disabled = false;
+            startHotspotOnce(k, opts, false);
+        });
+    });
+}
+
+function startHotspotOnce(k, opts, canRepair) {
     _hotspotActionPending = true;
     window.__shizukuStartCb = (errno, out, err) => {
+        if (errno !== 0 && canRepair && !extState().active &&
+            String(err).startsWith('root_routing|prepare:') &&
+            String(err).endsWith('enable sharing through the proxy and restart the root core')) {
+            return repairRootSharing(k, opts);
+        }
         _hotspotActionPending = false;
         if (errno === 0) {
             showToast(t('toast_shizuku_started'), 'success');

@@ -4,6 +4,8 @@
 set -e
 cd "$(dirname "$0")/../.."
 S=native/jni/service
+gcc -std=gnu11 -D_GNU_SOURCE -ffunction-sections -fdata-sections -Wl,--gc-sections -o /tmp/test_mobile_nd native/tests/test_mobile_nd.c
+/tmp/test_mobile_nd
 gcc -Wno-override-init -fsanitize=address,undefined -o /tmp/test_ipt native/tests/test_ipt.c $S/ipt.c -lpthread
 /tmp/test_ipt
 # live test (real kernel, needs root):  gcc -Wno-override-init -o /tmp/live_ipt native/tests/live_ipt.c $S/ipt.c -lpthread && unshare -n /tmp/live_ipt

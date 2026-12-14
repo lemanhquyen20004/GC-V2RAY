@@ -352,6 +352,24 @@ static void build_xray_mark(ipt_tx *t, bool v6, const cfg_t *c)
     NOP(ipt_append(t, "OUTPUT", &SPEC(.target = MVT_JUMP, .jump_chain = "XRAY_MARK")));
 }
 
+/* Keep cellular link discovery alive even when user IPv6 is blocked.
+ * Inbound: router advertisements, neighbor solicitations/advertisements.
+ * Outbound: router solicitations, neighbor solicitations/advertisements.
+ * RETURN leaves Android's remaining firewall rules in control. */
+static void mobile_nd(ipt_tx *t, bool inbound)
+{
+    const uint8_t types[] = { inbound ? 134 : 133, 135, 136 };
+    for (size_t i = 0; i < sizeof MOBILE_IF / sizeof *MOBILE_IF; i++) {
+        for (size_t j = 0; j < sizeof types / sizeof *types; j++) {
+            NOP(ipt_append(t, inbound ? "HOTSPOT_PREROUTING" : "XRAY_MARK",
+                &SPEC(.in_if = inbound ? MOBILE_IF[i] : NULL,
+                      .out_if = inbound ? NULL : MOBILE_IF[i],
+                      .proto = IPPROTO_ICMPV6, .icmp = true, .icmp_type = types[j],
+                      .target = MVT_RETURN)));
+        }
+    }
+}
+
 /* IPv6 disabled: XRAY_MARK just drops local IPv6 (honouring networkMode). */
 static void build_v6_block(ipt_tx *t, const cfg_t *c)
 {
@@ -359,6 +377,7 @@ static void build_v6_block(ipt_tx *t, const cfg_t *c)
     NOP(ipt_new_chain(t, "XRAY_MARK"));
     NOP(ipt_append(t, "XRAY_MARK", &SPEC(.target = MVT_JUMP, .jump_chain = "XRAY_EXCLUDE_APP")));
     NOP(ipt_append(t, "XRAY_MARK", &XRAY_SELF));      /* xray bypasses the tun by its uid: before the DNS capture */
+    if (c->mode != 1) mobile_nd(t, false);
     if (c->mode == 1) {
         for (int i = 0; i < 4; i++) NOP(ipt_append(t, "XRAY_MARK", &SPEC(.out_if = MOBILE_IF[i], .target = MVT_RETURN)));
         NOP(ipt_append(t, "XRAY_MARK", &SPEC(.target = MVT_DROP)));
@@ -639,6 +658,7 @@ int apply_routing_rules(void)
         if ((t = begin(AF_INET6, "mangle"))) {
             build_v6_block(t, &c);
             NOP(ipt_new_chain(t, "HOTSPOT_PREROUTING"));
+            mobile_nd(t, true);
             NOP(ipt_append(t, "HOTSPOT_PREROUTING", &SPEC(.target = MVT_DROP)));
             NOP(ipt_insert(t, "PREROUTING", 1, &SPEC(.target = MVT_JUMP, .jump_chain = "HOTSPOT_PREROUTING")));
             commit(t, "v6 mangle");
