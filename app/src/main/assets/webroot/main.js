@@ -377,7 +377,10 @@ function _getSystemDnsServers() {
 // `[2606:4700::1111]`) contributes its IP; hostnames are skipped because dnsjson takes IPs only. An empty list behaves
 // like the default, `localdns`.
 function _getOutboundResolverServers() {
-    const raw = typeof advSettings.dnsOutboundDomain === 'string' ? advSettings.dnsOutboundDomain : '';
+    // Option ON: the outbound DNS is localdns only, i.e. the device's own servers (probes pin with them: their
+    // throw-away xray has no live localdns bridge).
+    if (dnsSetting('dnsSystemResolveOutbound') !== false) return _getSystemDnsServers();
+    const raw = typeof dnsSetting('dnsOutboundDomain') === 'string' ? dnsSetting('dnsOutboundDomain') : '';
     const entries = raw.split(/[\s,;]+/).map(x => x.trim()).filter(Boolean);
     if (!entries.length) entries.push(LOCAL_DNS_HOST);
     const out = [];
@@ -499,7 +502,7 @@ function _resolveDomainCached(domain, servers) {
 // Does nothing when "Use system DNS resolver to resolve outbound domain" is off.
 // opts.cache: share/keep lookups (probes); opts.timeoutMs: overall cap.
 async function resolveOutboundViaSystemDns(configStr, opts = {}) {
-    if (advSettings.dnsSystemResolveOutbound === false) return configStr;
+    if (dnsSetting('dnsSystemResolveOutbound') === false) return configStr;
     try {
         const cfg = JSON.parse(configStr);
         const domains = Array.from(new Set([..._collectOutboundDomains(cfg), ..._collectDnsServerDomains(cfg)]));
@@ -532,47 +535,22 @@ async function resolveOutboundViaSystemDns(configStr, opts = {}) {
 }
 
 // ===== Network-dependent parts of the config =====
-// localdns / dns-gateway.local (DNS servers of the current network), gateway.local (own addresses) and the IPs of
-// the outbound domains are pinned in dns.hosts when the config is written, so they go stale when the network
-// changes. This runs the three steps and records in the config, under "_mv2r_dyn", which names it pinned and how it
-// resolved them, so the native side can redo exactly that on a network change without the WebUI:
-//   non-root: MagicVpnService (DnsRefresh.java) then swaps xray only; root: the service daemon runs
-//   DnsRefreshMain through app_process and soft-restarts xray. Format: see DnsRefresh.java.
+// Only gateway.local is pinned here. Native DNS refresh updates it when the network changes.
 const DYN_DNS_KEY = '_mv2r_dyn';
-
-// "localdns" stays a token (expanded on the native side to the current servers); other entries are literal IPs.
-function _getOutboundResolverSpec() {
-    const raw = typeof advSettings.dnsOutboundDomain === 'string' ? advSettings.dnsOutboundDomain : '';
-    const entries = raw.split(/[\s,;]+/).map(x => x.trim()).filter(Boolean);
-    if (!entries.length) entries.push(LOCAL_DNS_HOST);
-    const out = [];
-    entries.forEach(entry => {
-        const host = _hostOf(entry).replace(/%.*$/, '');
-        if (host.toLowerCase() === LOCAL_DNS_HOST) { if (!out.includes(LOCAL_DNS_HOST)) out.push(LOCAL_DNS_HOST); return; }
-        if (!host || host === '0.0.0.0' || host === '::') return;
-        if (typeof isIpAddr === 'function' && isIpAddr(host) && !out.includes(host)) out.push(host);
-    });
-    return out;
-}
 
 async function finalizeConfigDns(configStr) {
     const hostKeys = s => { try { const c = JSON.parse(s); return Object.keys((c.dns && c.dns.hosts) || {}); } catch (e) { return []; } };
     try {
+        // The outbound domain is no longer pinned here: with "Use system DNS resolver to resolve outbound domain"
+        // the outbound DNS is `localdns` only (helper.js, _buildOutboundDnsServers), which xray asks live.
         const k0 = hostKeys(configStr);
-        const s1 = await resolveOutboundViaSystemDns(configStr);
-        const s2 = await injectGatewayLocalHosts(s1);
+        const s2 = await injectGatewayLocalHosts(configStr);
         const k2 = hostKeys(s2);
         const cfg = JSON.parse(s2);
         const meta = { v: 1 };
         const gw = k2.filter(k => k === GATEWAY_LOCAL_HOST && !k0.includes(k));
         if (gw.length) meta.gateway = gw;
-        if (advSettings.dnsSystemResolveOutbound !== false) {
-            const servers = _getOutboundResolverSpec();
-            const domains = Array.from(new Set([..._collectOutboundDomains(cfg), ..._collectDnsServerDomains(cfg)]))
-                .filter(d => !k0.includes(d));          // a user / built-in entry always wins
-            if (servers.length && domains.length) meta.resolve = { domains, servers };
-        }
-        if (!meta.gateway && !meta.resolve) return s2;
+        if (!meta.gateway) return s2;
         cfg[DYN_DNS_KEY] = meta;
         return JSON.stringify(cfg);
     } catch (e) {
@@ -1968,9 +1946,17 @@ function _collectRouteNodeUris() {
     return map;
 }
 
+// "DNS Configuration" off: its settings are ignored and the defaults apply (the saved values are kept).
+function dnsSettingsFor(settings) {
+    return settings && settings.localDns ? settings : Object.assign({}, settings, DNS_SETTINGS_DEFAULTS);
+}
+function dnsSetting(key) {
+    return advSettings.localDns ? advSettings[key] : DNS_SETTINGS_DEFAULTS[key];
+}
+
 function _resolveXrayConfig(rawUri) {
     // A copy, so routeNodeUris never leaks into the persisted advSettings.
-    const genSettings = Object.assign({}, advSettings, {
+    const genSettings = Object.assign({}, dnsSettingsFor(advSettings), {
         routeNodeUris: _collectRouteNodeUris(),
         policyGroupsResolved: _collectPolicyGroupsResolved()
     });

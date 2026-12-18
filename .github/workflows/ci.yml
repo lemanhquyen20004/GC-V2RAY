@@ -102,6 +102,9 @@ jobs:
       # the outer single-quoted shell string by using `.` in place of a real
       # quote character in its key-matching regex, which over-matched and
       # produced false "missing key" failures.
+      - name: DNS settings and live outbound resolution
+        run: node .github/scripts/test-dns.js
+
       - name: i18n completeness
         run: node .github/scripts/check-i18n.js
 
