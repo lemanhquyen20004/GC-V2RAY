@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const events = { addEventListener() {} };
-const ui = vm.createContext({ window: events, document: events, setTimeout() {}, console, assert });
+const ui = vm.createContext({ window: events, document: events, setTimeout() {}, console, assert, URL, URLSearchParams, atob, btoa });
 for (const name of ['helper', 'vars', 'main']) {
     const file = 'app/src/main/assets/webroot/' + name + '.js';
     vm.runInContext(fs.readFileSync(file, 'utf8'), ui, { filename: file });
@@ -30,4 +30,23 @@ vm.runInContext(`
         assert.deepEqual(cfg.dns.hosts, {'gateway.local': ['192.168.1.5']});
         assert.equal(cfg._mv2r_dyn.resolve, undefined);
     });
+`, ui);
+
+vm.runInContext(`
+    const hops = ['a', 'b', 'c'].map(name => 'https://' + name + '.example:443');
+    const single = JSON.parse(convert_uri_to_xray_json(hops[0], advSettings));
+    assert.equal(single.error, undefined);
+    const options = o => o.streamSettings.sockopt;
+    const direct = options(single.outbounds.find(o => o.tag === 'direct'));
+    assert.equal(direct.domainStrategy, 'UseIP');
+    assert.ok(direct.happyEyeballs);
+    assert.equal(direct.dialerProxy, undefined);
+    assert.deepEqual(options(single.outbounds[0]), direct);
+    const chain = JSON.parse(convert_chain_hops_to_xray_json(hops, advSettings));
+    const tagged = _chainTaggedOutbounds(buildChainUri(hops), 'group', i => 'hop-' + i, advSettings);
+    for (const [exit, middle, entry] of [chain.outbounds, tagged]) {
+        assert.deepEqual(options(entry), direct);
+        assert.deepEqual(options(middle), {dialerProxy: entry.tag});
+        assert.deepEqual(options(exit), {dialerProxy: middle.tag});
+    }
 `, ui);
