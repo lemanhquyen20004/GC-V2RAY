@@ -36,6 +36,15 @@ vm.runInContext(`
     const hops = ['a', 'b', 'c'].map(name => 'https://' + name + '.example:443');
     const single = JSON.parse(convert_uri_to_xray_json(hops[0], advSettings));
     assert.equal(single.error, undefined);
+    assert.equal(sanitizeUpstreamIface("auto_workaround"), "auto");
+    assert.equal(sanitizeUpstreamIface("wlan0"), "wlan0");
+    const gateway = "gateway.magicv2ray.huskydg.internal";
+    assert.equal(single.dns.hosts["gateway.local"], gateway);
+    finalizeConfigDns(JSON.stringify(single)).then(text => {
+        const cfg = JSON.parse(text);
+        assert.equal(cfg.dns.hosts["gateway.local"], gateway);
+        assert.equal(cfg._mv2r_dyn, undefined);
+    });
     const options = o => o.streamSettings.sockopt;
     const direct = options(single.outbounds.find(o => o.tag === 'direct'));
     assert.equal(direct.domainStrategy, 'UseIP');

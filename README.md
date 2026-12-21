@@ -102,7 +102,7 @@ Mã nguồn được phân phối theo GNU GPL v3.0. [Giấy phép](LICENSE) · 
 ## Tính năng thử nghiệm trong mã nguồn
 
 - **Root** mặc định dùng TUN. Chọn bpf2socks để chuyển hướng TCP và UDP bằng eBPF. Nếu kernel không hỗ trợ hoặc cầu nối không khởi động được, engine dừng. Chọn lại TUN rồi khởi động lại. Thay đổi Exclude Apps cần khởi động lại engine. ICMP không đi qua proxy. Phát Wi-Fi dùng bộ lọc tc và chưa được kiểm thử rộng rãi.
-- **Auto (Workaround)** ghim Xray vào interface vật lý do Android cung cấp khi ROM đặt sai quy tắc định tuyến. Xray có đường dự phòng qua mạng đang dùng hoặc mạng gần nhất.
+- **Auto** ghim Xray vào giao diện mạng vật lý do Android cung cấp. Giá trị cũ **Auto (Workaround)** tự chuyển thành **Auto**. Nếu giao diện đó chưa sẵn sàng, Xray dùng đường dự phòng.
 - IPv6 ULA decoy dùng được với cả hai engine root. Kết nối IPv6 của Xray sẽ lỗi nếu mạng thiếu IPv6 gốc. WireGuard mặc định dùng noKernelTun.
 - [Windows x64](desktop/README.md) dùng WebView2 và TUN. Bản cài đặt có trình điều khiển ở khay hệ thống, tùy chọn tự chạy, cập nhật subscription, quản lý dữ liệu địa lý, xem độ trễ và lưu lượng.
 
