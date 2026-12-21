@@ -18,7 +18,7 @@ int  read_table_index(const char *iface);             /* -1 if absent */
 int  apply_uid_rule(const char *iface);               /* uidrange MV_XRAY_UID lookup <iface table>; ""/NULL = remove */
 int  refresh_uid_rule(void);
 int  get_routed_interface(char *out, size_t cap);
-void real_iface_refresh(void);                          /* "auto_workaround": ask Java; call WITHOUT g_lock */
+void real_iface_refresh(void);                          /* "auto": ask Java (GetRealInterface); call WITHOUT g_lock */
 void remove_uid_rule(void);                            /* v4 + v6 (and the legacy fwmark 255 rule) */
 void remove_backup_rule(void);                         /* pref RULE_BACKUP_PRIORITY, v4 + v6 */
 void print_netinfo(void);
@@ -79,7 +79,6 @@ void proxy_allow_self(bool remove); /* let the app itself reach the proxy inboun
 void root_direct_window(bool on);   /* soft restart: let uid 0 bypass the tun blackhole */
 
 /* dnsrefresh.c - re-pin localdns / gateway.local / outbound domain IPs after a network change (app_process) */
-int  dns_refresh_run(void);       /* network changed while xray runs: refresh + restart xray */
 void dns_refresh_prepare(void);   /* before xray starts: refresh only, no restart */
 
 bool run_app_main(const char *apk, const char *cls, const char *arg1, const char *arg2, int timeout_ms, char *res, size_t cap);

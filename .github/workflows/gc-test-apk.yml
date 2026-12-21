@@ -1,6 +1,8 @@
 name: GC V2Ray - Test APK
 on:
   workflow_dispatch:
+  push:
+    branches: [codex/test-v1.10.3]
 permissions:
   contents: read
 jobs:

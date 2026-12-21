@@ -92,9 +92,10 @@ function setSocksTestEndpoint(spec) {
 if (MV_NONROOT && typeof ksu.socksLoopback === 'function') {
     try { setSocksTestEndpoint(ksu.socksLoopback()); } catch (e) { /* keep the legacy endpoint */ }
 }
-// Host name injected into dns.hosts (see injectGatewayLocalHosts() in main.js) pointing at
-// every local address of this device (e.g. 192.168.43.1 on a hotspot). Shown under
-// "Expose SOCKS5 port to LAN" next to the raw addresses.
+// Host name for every local address of this device (e.g. 192.168.43.1 on a hotspot). Shown under
+// "Expose SOCKS5 port to LAN" next to the raw addresses. DEFAULT_DNS_HOSTS (helper.js) aliases it to
+// the Xray fork's built-in dynamic host gateway.magicv2ray.huskydg.internal; injectGatewayLocalHosts()
+// in main.js only pins the addresses when that default was removed from the hosts.
 const GATEWAY_LOCAL_HOST = "gateway.local";
 // Host name injected into dns.hosts (see injectLocalDnsHost() in main.js) pointing at the DNS
 // servers of the device's own network: "localdns": [ ...local DNS servers... ].
@@ -164,11 +165,11 @@ let advSettings = {
     // interface list (see applyBypassIfaceForm in main.js).
     bypassVpnService: true,
     // Network tab, "Upstream network interface". The interface Xray's own
-    // egress is pinned to (uid 999909999 -> that interface's table, see iface.c apply_uid_rule).
-    // "auto" (default) = follow the system's default network and re-pin on
-    // every handover; anything else is an interface name such as wlan0 or
-    // rmnet_data0. If the named interface is not up, service.sh falls back
-    // to auto. Read by service.sh (query_settings upstreamIface).
+    // egress is pinned to (uid 9999 -> that interface's table, see iface.c apply_uid_rule).
+    // "auto" (default) = always pinned to the physical network Android reports
+    // and re-pinned on every handover; anything else is an interface name such
+    // as wlan0 or rmnet_data0. If the named interface is not up, the service
+    // falls back to auto. Read by the native service (settings upstreamIface).
     upstreamIface: "auto",
     // Network tab, "Bypass LAN". Space-separated CIDRs the user UNticked, i.e.
     // the LAN/private/special-use ranges that are sent into Xray instead of
