@@ -53,7 +53,7 @@ int run_vpnrun(int argc, char* argv[]) {
 
     char byte;
     iovec iov = { &byte, 1 };
-    alignas(cmsghdr) char ctl[CMSG_SPACE(sizeof(int) * 2)];
+    alignas(cmsghdr) char ctl[CMSG_SPACE(sizeof(int) * 3)];
     msghdr msg;
     memset(&msg, 0, sizeof msg);
     msg.msg_iov = &iov;
@@ -64,16 +64,19 @@ int run_vpnrun(int argc, char* argv[]) {
     while ((r = recvmsg(s, &msg, MSG_CMSG_CLOEXEC)) < 0 && errno == EINTR) {}
     if (r < 0) { perror("vpnrun: recvmsg"); return 1; }
 
-    int fd = -1, dns_fd = -1;
+    if (r != 1 || (msg.msg_flags & MSG_CTRUNC) || (byte != 0 && byte != 1)) return 1;
+    // Legacy and hotspot senders use byte 0 and omit the map.
+    int fd = -1, dns_fd = -1, maps_fd = -1;
     for (cmsghdr* c = CMSG_FIRSTHDR(&msg); c; c = CMSG_NXTHDR(&msg, c)) {
         if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS && c->cmsg_len >= CMSG_LEN(sizeof(int))) {
             size_t nbytes = c->cmsg_len - CMSG_LEN(0);
             size_t nfds = nbytes / sizeof(int);
-            int fds[2] = { -1, -1 };
-            if (nfds > 2) nfds = 2;
+            int fds[3] = { -1, -1, -1 };
+            if (nfds < 1u + byte || nfds > 2u + byte) return 1;
             memcpy(fds, CMSG_DATA(c), nfds * sizeof(int));
             fd = fds[0];
-            if (nfds >= 2) dns_fd = fds[1];
+            if (byte) maps_fd = fds[1];
+            dns_fd = fds[1 + byte];
             break;
         }
     }
@@ -85,6 +88,13 @@ int run_vpnrun(int argc, char* argv[]) {
     char env[32];
     snprintf(env, sizeof env, "%d", fd);
     setenv("XRAY_TUN_FD", env, 1);
+    if (maps_fd >= 0) {
+        if (fcntl(maps_fd, F_SETFD, 0) < 0) return 1;
+        snprintf(env, sizeof env, "%d", maps_fd);
+        if (setenv("MV_FAKEDNS_MAPS_FD", env, 1) != 0) return 1;
+    } else {
+        unsetenv("MV_FAKEDNS_MAPS_FD");
+    }
     if (dns_fd >= 0) {
         int dfl = fcntl(dns_fd, F_GETFD);
         if (dfl >= 0) fcntl(dns_fd, F_SETFD, dfl & ~FD_CLOEXEC);

@@ -412,6 +412,7 @@ public class MainActivity extends Activity {
     }
 
     private void startSetup() {
+        SubUpdateJobService.syncJob(this);
         if (RunMode.isNonRoot(this)) {
             startNonRootSetup();
             return;

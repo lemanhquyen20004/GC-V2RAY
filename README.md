@@ -99,11 +99,12 @@ GC V2Ray phát triển từ Magic V2Ray của HuskyDG, vincentng295 và các c�
 
 Mã nguồn được phân phối theo GNU GPL v3.0. [Giấy phép](LICENSE) · [Bản quyền và ghi công](COPYRIGHT.md)
 
-## Tính năng thử nghiệm trong mã nguồn
+## Engine root và tùy chọn mạng
 
 - **Root** mặc định dùng TUN. Chọn bpf2socks để chuyển hướng TCP và UDP bằng eBPF. Nếu kernel không hỗ trợ hoặc cầu nối không khởi động được, engine dừng. Chọn lại TUN rồi khởi động lại. Thay đổi Exclude Apps cần khởi động lại engine. ICMP không đi qua proxy. Phát Wi-Fi dùng bộ lọc tc và chưa được kiểm thử rộng rãi.
-- **Auto** ghim Xray vào giao diện mạng vật lý do Android cung cấp. Giá trị cũ **Auto (Workaround)** tự chuyển thành **Auto**. Nếu giao diện đó chưa sẵn sàng, Xray dùng đường dự phòng.
-- IPv6 ULA decoy dùng được với cả hai engine root. Kết nối IPv6 của Xray sẽ lỗi nếu mạng thiếu IPv6 gốc. WireGuard mặc định dùng noKernelTun.
+- **TPROXY** (thử nghiệm) cần kernel có `xt_TPROXY`. Chọn **Root engine → TPROXY** để dùng các quy tắc DNS và định tuyến hiện tại. Máy tự trả lời ping, kể cả cho client phát Wi-Fi. Nếu kernel không hỗ trợ, hãy quay lại TUN.
+- **Auto** ghim Xray vào giao diện mạng vật lý do Android cung cấp. Giá trị cũ **Auto (Workaround)** tự chuyển thành **Auto**. Khi không có mạng vật lý, kết nối của Xray sẽ thất bại ngay.
+- IPv6 ULA decoy có thể dùng trong chế độ root. Kết nối IPv6 của Xray sẽ lỗi nếu mạng thiếu IPv6 gốc. WireGuard mặc định dùng noKernelTun.
 - [Windows x64](desktop/README.md) dùng WebView2 và TUN. Bản cài đặt có trình điều khiển ở khay hệ thống, tùy chọn tự chạy, cập nhật subscription, quản lý dữ liệu địa lý, xem độ trễ và lưu lượng.
 
-Tích hợp từ [Magic V2Ray v7.1](https://github.com/vincentng295/Magic_V2Ray/tree/9d2b03f) và sử dụng [bpf2socks](https://github.com/Asterisk4Magisk/bpf2socks). Khi cập nhật mã nguồn, chạy `git submodule update --init --recursive` trước khi build.
+Tích hợp từ [Magic V2Ray v8.0](https://github.com/vincentng295/Magic_V2Ray/tree/c9034aa) và sử dụng [bpf2socks](https://github.com/Asterisk4Magisk/bpf2socks). Khi cập nhật mã nguồn, chạy `git submodule update --init --recursive` trước khi build.

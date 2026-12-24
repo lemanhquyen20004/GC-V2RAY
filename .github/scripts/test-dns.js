@@ -9,14 +9,15 @@ for (const name of ['helper', 'vars', 'main']) {
     vm.runInContext(fs.readFileSync(file, 'utf8'), ui, { filename: file });
 }
 vm.runInContext(`
-    const saved = { ...advSettings, localDns: true, dnsOutboundDomain: '9.9.9.9' };
+    const saved = { ...advSettings, localDns: true, dnsPreset: 'custom', dnsOutboundDomain: '9.9.9.9' };
     const servers = () => _buildOutboundDnsServers(dnsSettingsFor(saved)).map(s => s.address);
     assert.deepEqual(servers(), ['localdns']);
     saved.dnsSystemResolveOutbound = false;
     assert.deepEqual(servers(), ['9.9.9.9']);
     saved.localDns = false;
     const effective = dnsSettingsFor(saved);
-    for (const key of DNS_SETTING_KEYS) assert.equal(effective[key], DNS_SETTINGS_DEFAULTS[key]);
+    const defaults = applyDnsPreset(DNS_SETTINGS_DEFAULTS);
+    for (const key of DNS_SETTING_KEYS) assert.equal(effective[key], defaults[key]);
     assert.deepEqual(servers(), ['localdns']);
     saved.localDns = true;
     assert.deepEqual(servers(), ['9.9.9.9']);
@@ -58,4 +59,47 @@ vm.runInContext(`
         assert.deepEqual(options(middle), {dialerProxy: entry.tag});
         assert.deepEqual(options(exit), {dialerProxy: middle.tag});
     }
+`, ui);
+
+vm.runInContext(`
+    const configFor = (opts, vpn = false) => JSON.parse(convert_uri_to_xray_json(
+        hops[0], {...advSettings, ...opts}, vpn));
+    const inbound = cfg => cfg.inbounds.find(i => i.tag === 'tun-in');
+    assert.equal(inbound(single).protocol, 'tun');
+    assert.equal(inbound(configFor({rootEngine:'tproxy'}, true)).protocol, 'tun');
+    const tp = configFor({rootEngine:'tproxy', localDns:true, fakeDnsLocal:true,
+        sniffing:false, dnsPreset:'custom', foreignDns:'tls://dns.example', tcpFastOpen:true,
+        fragment:true, fragment_maxsplit:'4'});
+    assert.equal(inbound(tp).protocol, 'dokodemo-door');
+    assert.equal(inbound(tp).streamSettings.sockopt.tproxy, 'tproxy');
+    assert.equal(inbound(tp).settings.followRedirect, true);
+    assert.equal(inbound(tp).sniffing.enabled, true);
+    assert.deepEqual(inbound(tp).sniffing.destOverride, ['fakedns']);
+    assert.ok(tp.dns.servers.some(s => (s.address || s) === 'tls://dns.example'));
+    assert.equal(options(tp.outbounds[0]).tcpFastOpen, true);
+    assert.equal(tp.outbounds[0].streamSettings.finalmask.tcp[0].settings.maxSplit, '4');
+    const block = tp.outbounds.find(o => o.tag === 'block');
+    assert.equal(block.protocol, 'freedom');
+    assert.equal(block.settings.firewall[0].action, 'block');
+
+    for (const [tz, preset] of [['Asia/Tehran','iranian'], ['Asia/Shanghai','chinese'],
+            ['Europe/Moscow','russian'], ['Asia/Ho_Chi_Minh','global']]) {
+        assert.equal(resolveDnsPresetName('auto', tz), preset);
+        const stored = {dnsPreset:preset, directDns:'1.2.3.4'};
+        assert.equal(applyDnsPreset(stored).directDns, DNS_PRESETS[preset].directDns);
+        assert.equal(stored.directDns, '1.2.3.4');
+        assert.ok(buildRoutingPreset('auto', tz).length);
+    }
+
+    const group = _buildPolicyGroupOutbounds({...advSettings,
+        policyGroupsResolved:[{id:'test', type:'failover', uris:hops}]});
+    assert.deepEqual(group.balancers.map(b => b.selector[0]), ['pg-test-0-', 'pg-test-1-', 'pg-test-2-']);
+    assert.equal(group.rules[0].balancerTag, group.balancers[1].tag);
+    assert.equal(group.rules[1].balancerTag, group.balancers[2].tag);
+    const [a, b, c] = hops.map((rawUri,i) => ({id:String(i), name:'Shared', rawUri}));
+    assert.deepEqual(_keepNodeOrder([b,a], [c,a,b]), [b,a,c]);
+    profiles = {'sub.example':{id:'left',nodes:[a]}, 'sub.example (2)':{id:'right',nodes:[b]}};
+    assert.equal(_freeSubscriptionName('sub.example'), 'sub.example (3)');
+    assert.equal(_resolveRouteNode({subscriptionId:'right',nodeId:b.id}).node, b);
+    assert.equal(_resolveRouteNode({subscriptionId:'left',nodeId:b.id}), null);
 `, ui);

@@ -129,119 +129,8 @@ let profiles = {};
 // the textarea has something to show without a re-read on every keystroke.
 let customConfigText = "";
 let activeConfig = null;
-let advSettings = {
-    loglevel: "info",
-    sniffing: true,
-    routeOnly: false,
-    // Xray routing.domainStrategy: "AsIs" | "IPIfNonMatch" | "IPOnDemand".
-    // Any other value (missing, corrupted, or the removed "auto" saved by
-    // older versions) is treated as "AsIs". Resolved in
-    // convert_uri_to_xray_json().
-    domainStrategy: "AsIs",
-    enableIPv6: false,
-    // Network tab, sub-option of enableIPv6. true: service.sh adds a
-    // fc00:7872:6179::xxxx:xxxx/128 address to the active interface so apps think IPv6
-    // works even when the physical network is IPv4-only. Read by service.sh
-    // (setting_is_true enableIPv6ULA); ignored while enableIPv6 is off.
-    enableIPv6ULA: false,
-    // Xray dns.queryStrategy: UseIP | UseIPv4 | UseIPv6 | UseSystem.
-    // Replaces the old boolean `preferIpv6` (true -> UseIPv6, false -> UseIPv4);
-    // see resolveDnsQueryStrategy() in helper.js for the migration.
-    queryStrategy: "UseIPv4",
-    networkMode: 0,
-    allowTether: true,
-    // Hotspot tab. The app also reads these preferences when auto-sharing starts.
-    rootEngine: "tun",
-    bpfToken: "",
-    // Network tab, "Share proxy via Shizuku" (non-root only). Read by the app (NonRootEnv.settings).
-    shizukuShareWifi: true,
-    shizukuShareUsb: false,
-    shizukuShareAuto: false,
-    shizukuMaxClients: 0,
-    // Network tab, "Bypass VpnService". true (default): traffic headed to other
-    // apps' VPN tunnels (tun0, tun1, ... = VPN_IFACE_PATTERN) skips Xray, so
-    // VpnService handles the packet first and only its own outgoing traffic
-    // reaches Xray. Implemented by adding VPN_IFACE_PATTERN to the bypass
-    // interface list (see applyBypassIfaceForm in main.js).
-    bypassVpnService: true,
-    // Network tab, "Upstream network interface". The interface Xray's own
-    // egress is pinned to (uid 9999 -> that interface's table, see iface.c apply_uid_rule).
-    // "auto" (default) = always pinned to the physical network Android reports
-    // and re-pinned on every handover; anything else is an interface name such
-    // as wlan0 or rmnet_data0. If the named interface is not up, the service
-    // falls back to auto. Read by the native service (settings upstreamIface).
-    upstreamIface: "auto",
-    // Network tab, "Bypass LAN". Space-separated CIDRs the user UNticked, i.e.
-    // the LAN/private/special-use ranges that are sent into Xray instead of
-    // skipping it. "" (default) = every range in LAN_BYPASS_CIDRS is bypassed.
-    // Loopback can never be listed. Read by service.sh (query_settings
-    // lanProxyCidrs). Replaces the old boolean `includeLan`; see
-    // migrateLanBypassSetting() in main.js.
-    lanProxyCidrs: "",
-    // Exclude Apps tab. excludeApps: master switch (apps in EXCLUDE_LIST_FILE
-    // bypass Xray; read by service.sh via setting_is_true excludeApps).
-    // excludeAutoApply: UI-only - restart the engine automatically after each
-    // change to the list instead of waiting for the Apply button.
-    excludeApps: false,
-    excludeAutoApply: false,
-    mux: false,
-    mux_connections: 8,
-    fragment: false,
-    fragment_packets: "tlshello",
-    fragment_length: "50-100",
-    fragment_interval: "10-20",
-    mtu: 1350,
-    // Traffic Settings > "Expose SOCKS5 port to LAN". When on, Xray gets one
-    // extra `socks` inbound (tag socks-in) listening on 0.0.0.0 and :: at
-    // exposeSocksPort (1024-65535), so other devices on the LAN / hotspot can
-    // use this phone as a SOCKS5 proxy. exposeSocksAuth adds username/password
-    // authentication (exposeSocksUser / exposeSocksPass). Built into the
-    // config by buildExposedSocksInbounds() in helper.js.
-    exposeSocks: false,
-    exposeSocksPort: 10808,
-    exposeSocksAuth: false,
-    exposeSocksUser: "",
-    exposeSocksPass: "",
-    dnsViaProxy: true,
-    // Hijack DNS (Traffic Settings). When true, port-53 traffic from tun-in /
-    // socks-test-in is routed to a `dns` outbound (tag dns-out) so Xray's own
-    // DNS module answers it, instead of forwarding the raw packets to
-    // proxy/direct. Xray's upstream DNS queries then follow dnsViaProxy.
-    // Default ON (prevents DNS leaks); settings saved without a value are treated as on.
-    hijackDns: true,
-    // Xray dns.* engine options (Traffic Settings > DNS Engine Options).
-    // Built into the config by buildDnsEngineOptions() in helper.js.
-    dnsDisableCache: false,
-    dnsServeStale: false,
-    dnsServeExpiredTTL: 0,
-    dnsDisableFallback: false,
-    dnsDisableFallbackIfMatch: false,
-    dnsParallelQuery: false,
-    dnsUseSystemHosts: false,
-    // Resolve the outbound server's domain with the device's DNS only: the outbound DNS servers become just
-    // `localdns` (see _buildOutboundDnsServers() in helper.js), nothing is pinned in dns.hosts. Default ON.
-    dnsSystemResolveOutbound: true,
-    // DNS used for that lookup: comma-separated IPs; the word "localdns" stands for the device's own
-    // resolver (ksu.getSystemDnsServers). Default: localdns.
-    dnsOutboundDomain: "localdns, https://one.one.one.one/dns-query, https://dns.google/dns-query",
-    localDns: false,
-    fakeDnsLocal: false,
-    // Professional mode: when true, config.json is taken verbatim from
-    // CONFIG_JSON instead of being generated from the selected node.
-    proMode: false,
-    // Comma-separated list; defaults to every LEGACY_DNS entry (helper.js).
-    foreignDns: DEFAULT_FOREIGN_DNS,
-    directDns: "quic+local://223.5.5.5",
-    directDnsDomains: DEFAULT_DIRECT_DNS_DOMAINS,
-    // Custom DNS hosts. Stored verbatim as the user typed it (JSON object or
-    // /etc/hosts-style text) so the textarea round-trips exactly; parsing
-    // and merging with DEFAULT_DNS_HOSTS happens at config-generation time
-    // in buildDnsHosts() (helper.js).
-    customHosts: "",
-    // Policy groups -> routing.balancers (see main.js). Not part of the
-    // routing-rule defaults, so "reset rules" leaves them alone.
-    policyGroups: [],
-    routingRules: [
+// Base list every routing preset is derived from (buildRoutingPreset).
+const BASE_ROUTING_RULES = [
         {
             "remarks": "block exclude apps",
             "locked": false,
@@ -311,6 +200,19 @@ let advSettings = {
             "enabled": true
         },
         {
+            // After the private/LAN bypasses but before the country bypasses: QUIC to those sites is blocked
+            // too, so apps fall back to TCP, where Xray sniffs the domain more reliably.
+            "remarks": "阻断udp443",
+            "locked": false,
+            "domain": "",
+            "ip": "",
+            "port": "443",
+            "protocol": "",
+            "network": "udp",
+            "outboundTag": "block",
+            "enabled": true
+        },
+        {
             "remarks": "绕过中国公共DNSIP",
             "locked": false,
             "domain": "",
@@ -353,21 +255,127 @@ let advSettings = {
             "network": "",
             "outboundTag": "direct",
             "enabled": false
-        },
-        {
-            // After every direct bypass rule: only QUIC that would be proxied is blocked,
-            // domestic / LAN QUIC (HTTP/3) keeps working instead of waiting for a timeout.
-            "remarks": "阻断udp443",
-            "locked": false,
-            "domain": "",
-            "ip": "",
-            "port": "443",
-            "protocol": "",
-            "network": "udp",
-            "outboundTag": "block",
-            "enabled": true
         }
-    ]
+];
+let advSettings = {
+    loglevel: "info",
+    sniffing: true,
+    routeOnly: false,
+    // Xray routing.domainStrategy: "AsIs" | "IPIfNonMatch" | "IPOnDemand".
+    // Any other value (missing, corrupted, or the removed "auto" saved by
+    // older versions) is treated as "AsIs". Resolved in
+    // convert_uri_to_xray_json().
+    domainStrategy: "AsIs",
+    enableIPv6: false,
+    // Network tab, sub-option of enableIPv6. true: service.sh adds a
+    // fc00:7872:6179::xxxx:xxxx/128 address to the active interface so apps think IPv6
+    // works even when the physical network is IPv4-only. Read by service.sh
+    // (setting_is_true enableIPv6ULA); ignored while enableIPv6 is off.
+    enableIPv6ULA: false,
+    // Xray dns.queryStrategy: UseIP | UseIPv4 | UseIPv6 | UseSystem.
+    // Replaces the old boolean `preferIpv6` (true -> UseIPv6, false -> UseIPv4);
+    // see resolveDnsQueryStrategy() in helper.js for the migration.
+    queryStrategy: "UseIPv4",
+    networkMode: 0,
+    allowTether: true,
+    rootEngine: "tun",
+    bpfToken: "",
+    // Network tab, "Share proxy via Shizuku" (non-root only). Read by the app (NonRootEnv.settings).
+    shizukuShareWifi: true,
+    shizukuShareUsb: false,
+    shizukuShareAuto: false,
+    shizukuMaxClients: 0,
+    // Network tab, "Bypass VpnService". true (default): traffic headed to other
+    // apps' VPN tunnels (tun0, tun1, ... = VPN_IFACE_PATTERN) skips Xray, so
+    // VpnService handles the packet first and only its own outgoing traffic
+    // reaches Xray. Implemented by adding VPN_IFACE_PATTERN to the bypass
+    // interface list (see applyBypassIfaceForm in main.js).
+    bypassVpnService: true,
+    // Network tab, "Upstream network interface". The interface Xray's own
+    // egress is pinned to (uid 9999 -> that interface's table, see iface.c apply_uid_rule).
+    // "auto" (default) = always pinned to the physical network Android reports
+    // and re-pinned on every handover; anything else is an interface name such
+    // as wlan0 or rmnet_data0. If the named interface is not up, the service
+    // falls back to auto. Read by the native service (settings upstreamIface).
+    upstreamIface: "auto",
+    // Network tab, "Bypass LAN". Space-separated CIDRs the user UNticked, i.e.
+    // the LAN/private/special-use ranges that are sent into Xray instead of
+    // skipping it. "" (default) = every range in LAN_BYPASS_CIDRS is bypassed.
+    // Loopback can never be listed. Read by service.sh (query_settings
+    // lanProxyCidrs). Replaces the old boolean `includeLan`; see
+    // migrateLanBypassSetting() in main.js.
+    lanProxyCidrs: "",
+    // Exclude Apps tab. excludeApps: master switch (apps in EXCLUDE_LIST_FILE
+    // bypass Xray; read by service.sh via setting_is_true excludeApps).
+    // excludeAutoApply: UI-only - restart the engine automatically after each
+    // change to the list instead of waiting for the Apply button.
+    excludeApps: false,
+    excludeAutoApply: false,
+    mux: false,
+    mux_connections: 8,
+    fragment: false,
+    fragment_packets: "tlshello",
+    fragment_length: "50-100",
+    fragment_interval: "10-20",
+    fragment_maxsplit: "",
+    auto_spoof_sni: false,
+    tcpFastOpen: false,
+    mtu: 1350,
+    // Traffic Settings > "Expose SOCKS5 port to LAN". When on, Xray gets one
+    // extra `socks` inbound (tag socks-in) listening on 0.0.0.0 and :: at
+    // exposeSocksPort (1024-65535), so other devices on the LAN / hotspot can
+    // use this phone as a SOCKS5 proxy. exposeSocksAuth adds username/password
+    // authentication (exposeSocksUser / exposeSocksPass). Built into the
+    // config by buildExposedSocksInbounds() in helper.js.
+    exposeSocks: false,
+    exposeSocksPort: 10808,
+    exposeSocksAuth: false,
+    exposeSocksUser: "",
+    exposeSocksPass: "",
+    dnsViaProxy: true,
+    // Hijack DNS (Traffic Settings). When true, port-53 traffic from tun-in /
+    // socks-test-in is routed to a `dns` outbound (tag dns-out) so Xray's own
+    // DNS module answers it, instead of forwarding the raw packets to
+    // proxy/direct. Xray's upstream DNS queries then follow dnsViaProxy.
+    // Default ON (prevents DNS leaks); settings saved without a value are treated as on.
+    hijackDns: true,
+    // Xray dns.* engine options (Traffic Settings > DNS Engine Options).
+    // Built into the config by buildDnsEngineOptions() in helper.js.
+    dnsDisableCache: false,
+    dnsServeStale: false,
+    dnsServeExpiredTTL: 0,
+    dnsDisableFallback: false,
+    dnsDisableFallbackIfMatch: false,
+    dnsParallelQuery: false,
+    dnsUseSystemHosts: false,
+    // Resolve the outbound server's domain with the device's DNS only: the outbound DNS servers become just
+    // `localdns` (see _buildOutboundDnsServers() in helper.js), nothing is pinned in dns.hosts. Default ON.
+    dnsSystemResolveOutbound: true,
+    // DNS used for that lookup: comma-separated IPs; the word "localdns" stands for the device's own
+    // resolver (ksu.getSystemDnsServers). Default: localdns.
+    dnsOutboundDomain: "localdns, https://one.one.one.one/dns-query, https://dns.google/dns-query",
+    localDns: false,
+    fakeDnsLocal: false,
+    // Professional mode: when true, config.json is taken verbatim from
+    // CONFIG_JSON instead of being generated from the selected node.
+    proMode: false,
+    // Built-in DNS server set: "auto" (by country) | "global" | "chinese" | "russian" | "custom" (DNS_PRESETS in helper.js).
+    // The four DNS lists below are only used with "custom".
+    dnsPreset: "auto",
+    // Comma-separated list; defaults to every LEGACY_DNS entry (helper.js).
+    foreignDns: DEFAULT_FOREIGN_DNS,
+    directDns: "quic+local://223.5.5.5",
+    directDnsDomains: DEFAULT_DIRECT_DNS_DOMAINS,
+    // Custom DNS hosts. Stored verbatim as the user typed it (JSON object or
+    // /etc/hosts-style text) so the textarea round-trips exactly; parsing
+    // and merging with DEFAULT_DNS_HOSTS happens at config-generation time
+    // in buildDnsHosts() (helper.js).
+    customHosts: "",
+    // Policy groups -> routing.balancers (see main.js). Not part of the
+    // routing-rule defaults, so "reset rules" leaves them alone.
+    policyGroups: [],
+    // null = no rules yet: built from the country preset on load. [] = the user has no rules; keep it empty.
+    routingRules: null
 };
 // Ranges listed in the Network tab's "Bypass LAN" section. Must mirror
 // LAN_BYPASS_V4 / LAN_BYPASS_V6 in service.sh (that file is what actually
@@ -410,10 +418,11 @@ const TRAFFIC_SETTING_KEYS = [
     "loglevel", "sniffing", "routeOnly", "queryStrategy",
     "dnsViaProxy", "hijackDns",
     "mux", "mux_connections",
-    "fragment", "fragment_packets", "fragment_length", "fragment_interval",
+    "fragment", "fragment_packets", "fragment_length", "fragment_interval", "fragment_maxsplit", "auto_spoof_sni",
+    "tcpFastOpen",
     "mtu",
     "exposeSocks", "exposeSocksPort", "exposeSocksAuth", "exposeSocksUser", "exposeSocksPass",
-    "localDns", "fakeDnsLocal", "foreignDns", "directDns", "directDnsDomains",
+    "localDns", "fakeDnsLocal", "dnsPreset", "foreignDns", "directDns", "directDnsDomains",
     "dnsDisableCache", "dnsServeStale", "dnsServeExpiredTTL",
     "dnsDisableFallback", "dnsDisableFallbackIfMatch",
     "dnsParallelQuery", "dnsUseSystemHosts"
@@ -423,7 +432,7 @@ const TRAFFIC_SETTING_KEYS = [
 // saved values stay untouched for when the switch is turned on again.
 const DNS_SETTING_KEYS = [
     "localDns", "dnsViaProxy", "hijackDns", "fakeDnsLocal",
-    "foreignDns", "directDns", "directDnsDomains",
+    "dnsPreset", "foreignDns", "directDns", "directDnsDomains",
     "dnsOutboundDomain", "dnsSystemResolveOutbound",
     "dnsDisableCache", "dnsServeStale", "dnsServeExpiredTTL",
     "dnsDisableFallback", "dnsDisableFallbackIfMatch",
@@ -434,9 +443,32 @@ const DNS_SETTING_KEYS = [
 const DNS_SETTINGS_DEFAULTS = Object.freeze(
     Object.fromEntries(DNS_SETTING_KEYS.map(k => [k, advSettings[k]]))
 );
-// Same idea for the Routing tab's "Reset to default rules": a serialized copy
-// of the built-in rule list, taken before any saved settings are loaded.
-const ROUTING_RULES_DEFAULTS_JSON = JSON.stringify(advSettings.routingRules);
+// Routing presets: "auto" | "global" | "china" | "russia" | "iran", all derived from the built-in list.
+function buildRoutingPreset(name, timeZone) {
+    if (name === "auto") name = { cn: "china", ru: "russia", ir: "iran" }[detectCountry(timeZone)] || "global";
+    const rules = JSON.parse(JSON.stringify(BASE_ROUTING_RULES));
+    const isChina = r => r.remarks.startsWith("绕过中国");
+    if (name === "china") {
+        rules.forEach(r => { if (isChina(r)) r.enabled = true; });
+        return rules;
+    }
+    const base = rules.filter(r => !isChina(r));
+    const udp443 = base.findIndex(r => r.port === "443" && r.network === "udp");
+    const local = {
+        russia: ["Russia", "geosite:category-ru", "geoip:ru"],
+        iran: ["Iran", "geosite:category-ir", "geoip:ir"]
+    }[name];
+    if (!local) {   // global: bypass private addresses only, and leave UDP 443 open
+        base[udp443].enabled = false;
+        return base;
+    }
+    const rule = (remarks, domain, ip) =>
+        ({ remarks, locked: false, domain, ip, port: "", protocol: "", network: "", outboundTag: "direct", enabled: true });
+    base.splice(udp443 + 1, 0,
+        rule("Bypass " + local[0] + " domains", local[1], ""),
+        rule("Bypass " + local[0] + " IP", "", local[2]));
+    return base;
+}
 const TRAFFIC_SETTINGS_DEFAULTS = Object.freeze(
     Object.fromEntries(TRAFFIC_SETTING_KEYS.map(k => [k, advSettings[k]]))
 );
@@ -501,8 +533,8 @@ const customConfigTemplate = () => `{
     },
     {
       "tag": "block",
-      "protocol": "blackhole",
-      "settings": { "response": { "type": "http" } }
+      "protocol": "freedom",
+      "settings": { "firewall": [{ "action": "block", "delay": 0, "logLevel": "none", "reply": { "type": "http" } }] }
     }
   ],
   "routing": {
