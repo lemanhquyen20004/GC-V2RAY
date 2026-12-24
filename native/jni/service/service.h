@@ -15,7 +15,7 @@ bool worker_wait(int stop_fd, unsigned ms);
 int  get_active_interface(char *out, size_t cap);     /* 0 ok, -1 none */
 int  get_upstream_interface(char *out, size_t cap);
 int  read_table_index(const char *iface);             /* -1 if absent */
-int  apply_uid_rule(const char *iface);               /* uidrange MV_XRAY_UID lookup <iface table>; ""/NULL = remove */
+int  apply_uid_rule(const char *iface);               /* uidrange MV_XRAY_UID lookup <iface table>; ""/NULL = unreachable (no network) */
 int  refresh_uid_rule(void);
 int  get_routed_interface(char *out, size_t cap);
 void real_iface_refresh(void);                          /* "auto": ask Java (GetRealInterface); call WITHOUT g_lock */
@@ -65,6 +65,24 @@ const char *const *tether_selectors(int *n);   /* interface names/prefixes ("ap+
 void tether_guard(bool on);                    /* reject forwarded traffic except through attached hotspot interfaces */
 int  tether_start(void);                       /* after the bridge is up; 0, or -1 when its tc programs are missing */
 void tether_stop(void);                        /* detach everything; the guard stays until tether_guard(false) */
+
+/* tproxy.c - the "tproxy" root engine (kernel xt_TPROXY + policy routing to lo) */
+#define TPROXY_PORT    810          /* default dokodemo-door TPROXY inbound port (helper.js) */
+typedef struct {
+    bool ipv6, tether;
+    int mode;                                          /* networkMode: 0 all, 1 Wi-Fi/Eth, 2 Mobile */
+    const char *const *bypass; int n_bypass;           /* outgoing interfaces left alone */
+    const char *const *mobile; int n_mobile;           /* cellular / 464xlat CLAT interface prefixes */
+    const char *const *skip4;  int n4;                 /* bypassed IPv4 LAN CIDRs */
+    const char *const *skip6;  int n6;                 /* bypassed IPv6 LAN CIDRs */
+} tp_policy;
+bool tproxy_config_port(int *port_out);                /* true: the active config wants TPROXY */
+int  tproxy_apply(int port, const tp_policy *p);
+void tproxy_clear(void);
+void tproxy_webui_sync(int port);
+void tproxy_root_direct(bool on);
+void tproxy_fake_icmp_attach(void);
+void fake_icmp_hs_iface(const char *ifn, bool ipv6, bool add);   /* routing.c */
 
 /* routing.c */
 int  apply_routing_rules(void);
@@ -133,4 +151,8 @@ int  control_submit(const char *cmd);  /* write a command into the FIFO */
 /* service_main.c */
 void service_shutdown(void);           /* `stop_svc`: tear everything down; the caller then exits */
 int  service_stop_request(void);       /* `service --stop`: ask the running service to stop */
+/* routing.c - the upstream's own subnets are always bypassed */
+#define UPSTREAM_CHAIN "XRAY_UPSTREAM"
+void upstream_bypass_sync(const char *ifn);
+
 #endif

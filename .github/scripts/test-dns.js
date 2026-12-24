@@ -9,14 +9,15 @@ for (const name of ['helper', 'vars', 'main']) {
     vm.runInContext(fs.readFileSync(file, 'utf8'), ui, { filename: file });
 }
 vm.runInContext(`
-    const saved = { ...advSettings, localDns: true, dnsOutboundDomain: '9.9.9.9' };
+    const saved = { ...advSettings, localDns: true, dnsPreset: 'custom', dnsOutboundDomain: '9.9.9.9' };
     const servers = () => _buildOutboundDnsServers(dnsSettingsFor(saved)).map(s => s.address);
     assert.deepEqual(servers(), ['localdns']);
     saved.dnsSystemResolveOutbound = false;
     assert.deepEqual(servers(), ['9.9.9.9']);
     saved.localDns = false;
     const effective = dnsSettingsFor(saved);
-    for (const key of DNS_SETTING_KEYS) assert.equal(effective[key], DNS_SETTINGS_DEFAULTS[key]);
+    const defaults = applyDnsPreset(DNS_SETTINGS_DEFAULTS);
+    for (const key of DNS_SETTING_KEYS) assert.equal(effective[key], defaults[key]);
     assert.deepEqual(servers(), ['localdns']);
     saved.localDns = true;
     assert.deepEqual(servers(), ['9.9.9.9']);
