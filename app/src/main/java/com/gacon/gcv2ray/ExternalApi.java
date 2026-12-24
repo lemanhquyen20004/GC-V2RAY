@@ -43,7 +43,7 @@ final class ExternalApi {
      * ({@code overridesUri}), and custom .dat databases ({@code assets}) replace geoip.dat / geosite.dat / ext: files for
      * the length of the session. See {@link ExternalAssets}.
      * Level 4: custom outbounds ({@code overrides.routing.outbounds}): extra nodes the request defines itself, kept apart
-     * from the user's nodes, that routing rules can target by their own name besides proxy / direct / block; and
+     * from the user's nodes, that routing rules can target by their own name besides proxy / direct / block / drop; and
      * {@code overrides.traffic.dnsOutboundDomain}, the DNS servers that resolve the domain of an outbound's address.
      */
     static final int API_LEVEL = 4;
@@ -141,7 +141,7 @@ final class ExternalApi {
                 .put("customOutbounds", new JSONObject()
                         .put("max", ExternalSession.MAX_CUSTOM_OUTBOUNDS)
                         .put("namePattern", ExternalSession.CUSTOM_OUTBOUND_NAME_PATTERN)
-                        .put("reserved", arr("proxy", "direct", "block")))
+                        .put("reserved", arr("proxy", "direct", "block", "drop")))
                 .put("provider", new JSONObject()
                         .put("authority", ExternalApiProvider.AUTHORITY)
                         .put("methods", arr(ExternalApiProvider.METHOD_INFO, ExternalApiProvider.METHOD_STATE,

@@ -81,6 +81,22 @@ vm.runInContext(`
     const block = tp.outbounds.find(o => o.tag === 'block');
     assert.equal(block.protocol, 'freedom');
     assert.equal(block.settings.firewall[0].action, 'block');
+    assert.equal(block.settings.firewall[0].reply.type, 'http');
+    const dropRule = {outboundTag:'drop', port:'8888'};
+    assert.equal(_ruleOutboundType(dropRule), 'builtin');
+    assert.equal(_buildCustomRoutingRules([dropRule])[0].outboundTag, 'drop');
+    for (const cfg of [tp, single, chain, JSON.parse(customConfigTemplate()), configFor({}, true)]) {
+        const drops = cfg.outbounds.filter(o => o.tag === 'drop');
+        assert.deepEqual(drops, [{protocol:'freedom', tag:'drop',
+            settings:{firewall:[{action:'block', delay:0, logLevel:'none'}]}}]);
+    }
+    for (const rootEngine of ['bpf2socks', 'tproxy']) {
+        const opts = {rootEngine, bpfToken:'0'.repeat(32)};
+        const ipv6 = enabled => configFor({...opts, enableIPv6:enabled}).routing.rules
+            .filter(r => r.ip?.includes('::/0') && r.inboundTag?.includes('tun-in'));
+        assert.deepEqual(ipv6(false).map(r => r.outboundTag), ['drop']);
+        assert.deepEqual(ipv6(true), []);
+    }
 
     for (const [tz, preset] of [['Asia/Tehran','iranian'], ['Asia/Shanghai','chinese'],
             ['Europe/Moscow','russian'], ['Asia/Ho_Chi_Minh','global']]) {
