@@ -1,0 +1,61 @@
+name: Publish GC V2Ray v1.11.1
+on:
+  push:
+    branches: [codex/publish-v1.11.1-apks]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    if: github.repository == 'lemanhquyen20004/GC-V2RAY'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51521012781
+          pattern: GC-V2Ray-test-*
+          merge-multiple: true
+          path: input
+      - name: Apply public signatures and verify APKs
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64, hashlib, json, zlib
+          from pathlib import Path
+          Path('dist').mkdir()
+          for abi, item in json.loads(Path('signatures.json').read_text()).items():
+              raw = Path(f'input/magic_v2ray-v1.11.1-{abi}.apk').read_bytes()
+              assert hashlib.sha256(raw).hexdigest() == item['source']
+              parts = json.loads(zlib.decompress(base64.b64decode(item['parts'])))
+              signed = b''.join(base64.b64decode(p) if isinstance(p,str) else raw[p[0]:p[0]+p[1]] for p in parts)
+              assert hashlib.sha256(signed).hexdigest() == item['sha256']
+              Path(f'dist/GC-V2Ray-v1.11.1-{abi}.apk').write_bytes(signed)
+          PY
+          tools=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          for abi in arm64-v8a universal; do
+            apk="dist/GC-V2Ray-v1.11.1-$abi.apk"
+            "$tools" verify --print-certs "$apk" > cert.txt
+            grep -F "certificate SHA-256 digest: b6290e1a58cb1e3a2a5c7bf01f007ab575405822041c395632f06c85f18460f8" cert.txt
+            "${tools%/*}/aapt" dump badging "$apk" > badging.txt
+            grep -F "package: name='com.gacon.gcv2ray' versionCode='240' versionName='v1.11.1'" badging.txt
+            unzip -tq "$apk" 'lib/arm64-v8a/libbpf2socks.so'
+          done
+      - name: Publish verified APKs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=gc-v2ray-v1.11.1
+          gh release create "$tag" dist/*.apk update.json --draft --target 909c2d7f6aa78c694243de28d039f21885a5f4c8 --title 'GC V2Ray v1.11.1' --notes-file RELEASE-v1.11.1.md
+          gh api "repos/$GITHUB_REPOSITORY/releases/$(gh release view "$tag" --json databaseId -q .databaseId)" > assets.json
+          python3 - <<'PY'
+          import json, pathlib, hashlib
+          files = [*pathlib.Path('dist').glob('*.apk'),pathlib.Path('update.json')]
+          expected = {p.name:'sha256:'+hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
+          assert {a['name']:a['digest'] for a in json.load(open('assets.json'))['assets']} == expected
+          PY
+          gh release edit "$tag" --draft=false --latest
