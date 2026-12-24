@@ -63,6 +63,7 @@ public class MagicVpnService extends VpnService {
 
     private final Object lock = new Object();
     private ParcelFileDescriptor tun;
+    private RandomAccessFile fakeDnsMaps;
     private Process xray;
     private volatile boolean closing;
 
@@ -454,6 +455,19 @@ public class MagicVpnService extends VpnService {
     private void startXray() throws IOException {
         boolean v6 = NonRootEnv.settings(this).optBoolean("enableIPv6", false);
         File cfg = NonRootEnv.runtimeConfig(this, !v6);
+        // The service owns this anonymous file across child restarts and network handovers.
+        if (fakeDnsMaps == null) try {
+            File tmp = File.createTempFile("fakedns-", ".maps", getCacheDir());
+            RandomAccessFile maps = new RandomAccessFile(tmp, "rw");
+            if (!tmp.delete()) {
+                maps.close();
+                throw new IOException("could not unlink FakeDNS map");
+            }
+            fakeDnsMaps = maps;
+        } catch (IOException e) {
+            android.util.Log.w("FakeDNS", "Cannot persist maps for this session", e);
+        }
+        final FileDescriptor mapsFd = fakeDnsMaps == null ? null : fakeDnsMaps.getFD();
         final String sock = "mv-tun-" + android.os.Process.myPid() + "-" + System.nanoTime();
         final LocalServerSocket server = new LocalServerSocket(sock);
         // answers xray's process lookups for routing rules with "process" (getConnectionOwnerUid, VPN app only)
@@ -495,11 +509,14 @@ public class MagicVpnService extends VpnService {
         final FileDescriptor dnsChild = dnsSrv != null ? dnsSrv.childFd() : null;
         Thread t = new Thread(() -> {
             try (LocalSocket s = server.accept()) {
-                s.setFileDescriptorsForSend(dnsChild != null
-                        ? new FileDescriptor[]{fd, dnsChild}
-                        : new FileDescriptor[]{fd});
+                if (s.getPeerCredentials().getUid() != android.os.Process.myUid()) return;
+                java.util.ArrayList<FileDescriptor> descriptors = new java.util.ArrayList<>(3);
+                descriptors.add(fd);
+                if (mapsFd != null) descriptors.add(mapsFd);
+                if (dnsChild != null) descriptors.add(dnsChild);
+                s.setFileDescriptorsForSend(descriptors.toArray(new FileDescriptor[0]));
                 OutputStream o = s.getOutputStream();
-                o.write(0);
+                o.write(mapsFd == null ? 0 : 1); // vpnrun: descriptor 2 carries the FakeDNS map
                 o.flush();
                 ok.set(true);
             } catch (IOException ignored) {
@@ -603,6 +620,10 @@ public class MagicVpnService extends VpnService {
             } catch (IOException ignored) {
             }
             tun = null;
+        }
+        if (fakeDnsMaps != null) {
+            try { fakeDnsMaps.close(); } catch (IOException ignored) {}
+            fakeDnsMaps = null;
         }
         standby = false;
         TrafficMeter.stop();
