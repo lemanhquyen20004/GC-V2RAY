@@ -73,6 +73,60 @@ GC V2Ray 以獨立的 Android 應用程式（`.apk`）形式發行，同時也�
 
 ---
 
+## Windows 與 Linux（實驗性）
+
+GC V2Ray 另提供實驗性的桌面版，使用相同的 WebUI。
+
+### Windows
+
+需要 64 位元 Windows、管理員權限以及 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。安裝程式已內置 Xray 及 `wintun.dll`。
+
+1. 下載安裝程式：
+   - 穩定版: [GitHub Releases](https://github.com/lemanhquyen20004/GC-V2RAY/releases) (`GC-V2Ray-*-windows-x64-setup.exe`)
+2. 開啟 **GC V2Ray**，新增節點或訂閱並啟動。關閉視窗後應用程式仍在系統匣中運行；系統匣選單提供 **Start/Stop**、**Start with Windows** 及 **Exit**。
+
+解除安裝請前往**設定 → 應用程式**。`%APPDATA%\magic_v2ray` 內的資料會保留，除非您選擇刪除。
+
+### Linux
+
+需要使用 systemd 的 x86_64 或 arm64 主機、`/dev/net/tun`、root 權限、`ip`、`curl` 及 `tar`（使用 `--tls` 另需 `openssl`）。
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/lemanhquyen20004/GC-V2RAY/main/install.sh -o install.sh
+sudo sh install.sh install --local
+```
+
+安裝腳本會將 GC V2Ray 作為服務運行，並顯示面板地址、用戶 `admin` 及隨機密碼（**只顯示一次**）。在瀏覽器開啟地址並登入。
+
+> [!WARNING]
+> 預設情況下，面板以明文 HTTP 監聽所有網絡介面，密碼未經加密傳送。在伺服器或不受信任的網絡上，請使用 `--tls`、`--local` 或 VPN。
+
+安裝選項（可合併使用）。未指定 `--port` 時會隨機選擇連接埠；如有需要，請在防火牆或雲端供應商開放。
+
+```sh
+# 使用自簽憑證的 HTTPS（瀏覽器會警告一次）
+sudo sh install.sh install --tls
+# 只限本機存取
+sudo sh install.sh install --local
+ssh -L PORT:127.0.0.1:PORT user@SERVER   # 遠端伺服器：在您自己的電腦上執行
+# 固定連接埠
+sudo sh install.sh install --tls --port 8443
+```
+
+安裝後的管理：
+
+```sh
+sudo mv2 status           # 狀態及面板地址
+mv2 help                  # 查看所有指令
+sudo mv2 reset-password   # 自訂用戶名稱及密碼
+sudo mv2 update           # 更新
+sudo mv2 uninstall        # 解除安裝（資料保留在 /etc/gcv2ray）
+```
+
+**桌面版暫未支援：**按裝置限制流量、熱點設定、流動網絡工具、匯入本機 geo 檔案、以 Windows 服務運行。
+
+---
+
 ## API 與整合
 
 供網站、VPN 商家及其他要整合 GC V2Ray 的應用程式使用的全部內容（深層連結、連接 / 中斷、節點存取、暫時設定）均載於 [API.md](API.md)：
