@@ -76,6 +76,17 @@ vm.runInContext(`
     assert.equal(inbound(tp).sniffing.enabled, true);
     assert.deepEqual(inbound(tp).sniffing.destOverride, ['fakedns']);
     assert.ok(tp.dns.servers.some(s => (s.address || s) === 'tls://dns.example'));
+    const splitDns = configFor({localDns:true, dnsPreset:'custom', directDns:'9.9.9.9',
+        directDnsDomains:'domain:example.net', foreignDns:'tls://dns.example', dnsSystemResolveOutbound:true});
+    for (const address of ['9.9.9.9', 'tls://dns.example']) {
+        const server = splitDns.dns.servers.find(s => s.address === address);
+        assert.deepEqual(server.purpose, ['hijack', 'routing']);
+    }
+    assert.ok(splitDns.dns.servers.some(s => s.address === 'localdns' && s.purpose?.join() === 'outbound'));
+    window.MV_REMOTE = {info:{platform:'pc', os:'windows'}};
+    assert.equal(sanitizeUpstreamIface('Ethernet 2'), 'Ethernet 2');
+    delete window.MV_REMOTE;
+    assert.equal(sanitizeUpstreamIface('Ethernet 2'), 'auto');
     assert.equal(options(tp.outbounds[0]).tcpFastOpen, true);
     assert.equal(tp.outbounds[0].streamSettings.finalmask.tcp[0].settings.maxSplit, '4');
     const block = tp.outbounds.find(o => o.tag === 'block');

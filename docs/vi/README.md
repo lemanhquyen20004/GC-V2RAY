@@ -73,6 +73,60 @@ File APK phát hành của GC V2Ray vừa là ứng dụng Android độc lập,
 
 ---
 
+## Windows & Linux (thử nghiệm)
+
+GC V2Ray còn có phiên bản máy tính (đang thử nghiệm), dùng chung WebUI.
+
+### Windows
+
+Yêu cầu Windows 64-bit, quyền Administrator và [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). Xray và `wintun.dll` đã có sẵn trong bộ cài.
+
+1. Tải bộ cài đặt:
+   - Bản ổn định: [GitHub Releases](https://github.com/lemanhquyen20004/GC-V2RAY/releases) (`GC-V2Ray-*-windows-x64-setup.exe`)
+2. Mở **GC V2Ray**, thêm node hoặc link đăng ký rồi khởi động. Khi đóng cửa sổ, ứng dụng vẫn chạy ở khay hệ thống; menu khay có **Start/Stop**, **Start with Windows** và **Exit**.
+
+Gỡ cài đặt tại **Settings → Apps**. Dữ liệu trong `%APPDATA%\magic_v2ray` được giữ lại, trừ khi bạn chọn xoá.
+
+### Linux
+
+Yêu cầu máy x86_64 hoặc arm64 có systemd, `/dev/net/tun`, quyền root, `ip`, `curl` và `tar` (thêm `openssl` nếu dùng `--tls`).
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/lemanhquyen20004/GC-V2RAY/main/install.sh -o install.sh
+sudo sh install.sh install --local
+```
+
+Trình cài đặt chạy GC V2Ray dưới dạng service, sau đó in ra địa chỉ panel, user `admin` và mật khẩu ngẫu nhiên (**chỉ hiện một lần**). Mở địa chỉ đó bằng trình duyệt và đăng nhập.
+
+> [!WARNING]
+> Mặc định panel lắng nghe trên mọi giao diện mạng bằng HTTP thường, nên mật khẩu được gửi không mã hoá. Trên máy chủ hoặc mạng không tin cậy, hãy dùng `--tls`, `--local` hoặc VPN.
+
+Các tuỳ chọn cài đặt (có thể kết hợp). Nếu không có `--port`, cổng được chọn ngẫu nhiên; hãy mở cổng trên tường lửa hoặc nhà cung cấp cloud nếu cần.
+
+```sh
+# HTTPS với chứng chỉ tự ký (trình duyệt cảnh báo một lần)
+sudo sh install.sh install --tls
+# chỉ truy cập nội bộ
+sudo sh install.sh install --local
+ssh -L PORT:127.0.0.1:PORT user@SERVER   # với máy chủ từ xa, chạy trên máy của bạn
+# cổng cố định
+sudo sh install.sh install --tls --port 8443
+```
+
+Quản lý sau khi cài:
+
+```sh
+sudo mv2 status           # trạng thái và địa chỉ panel
+mv2 help                  # xem tất cả lệnh
+sudo mv2 reset-password   # đặt username và mật khẩu tuỳ chỉnh
+sudo mv2 update           # cập nhật
+sudo mv2 uninstall        # gỡ cài đặt (dữ liệu vẫn ở /etc/gcv2ray)
+```
+
+**Chưa hỗ trợ trên máy tính:** giới hạn lưu lượng theo thiết bị, thiết lập hotspot, công cụ mạng di động, nhập file geo từ máy và chạy dạng Windows service.
+
+---
+
 ## API & Tích hợp
 
 Mọi thứ dành cho website, nhà bán VPN và ứng dụng khác muốn tích hợp GC V2Ray (deep link, kết nối / ngắt kết nối, đọc node, thiết lập tạm) được ghi trong [API.md](API.md):
