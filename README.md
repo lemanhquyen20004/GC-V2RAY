@@ -2,7 +2,7 @@
 
 # GC V2Ray
 
-GC V2Ray là ứng dụng Android dùng Xray để kết nối proxy, quản lý node và link sub, theo dõi lưu lượng và chia sẻ kết nối. Dự án do [lemanhquyen20004](https://github.com/lemanhquyen20004) duy trì.
+GC V2Ray chạy trên Android, Windows và Linux, dùng Xray để kết nối proxy, quản lý node và link sub, theo dõi lưu lượng và chia sẻ kết nối. Dự án do [lemanhquyen20004](https://github.com/lemanhquyen20004) duy trì.
 
 ## Tải APK
 
@@ -19,6 +19,12 @@ Chọn **ARM64** nếu điện thoại dùng CPU ARM 64 bit. Chọn **Universal*
 <!-- latest-apk:end -->
 
 Các nút tải tự cập nhật theo các APK đã đăng trong GitHub Releases. [Xem mã nguồn mới nhất](https://github.com/lemanhquyen20004/GC-V2RAY/tree/main)
+
+## Windows và Linux
+
+- Tải bộ cài Windows x64 hoặc gói máy chủ Linux amd64 / arm64 từ [GitHub Releases](https://github.com/lemanhquyen20004/GC-V2RAY/releases/latest).
+- Xem [hướng dẫn Windows và Linux](docs/vi/README.md#linux). Linux cần systemd, quyền root và TUN. Tải [install.sh](install.sh) rồi chạy `sudo sh install.sh install --local` để chỉ truy cập tại máy chủ hoặc qua SSH. Dùng `sudo mv2 status` để xem địa chỉ panel và `mv2 help` để xem các lệnh quản lý.
+- **Nếu không có tùy chọn, trình cài mở panel HTTP trên mọi interface.** Trên mạng không tin cậy, hãy dùng `--local`, `--tls` hoặc VPN. Chỉ bật ghi nhớ mật khẩu trên trình duyệt cá nhân.
 
 ## Giao diện GC V2Ray
 
@@ -39,7 +45,7 @@ Sau khi chọn chế độ, dán link sub hoặc cấu hình proxy, chọn node 
 
 ## Tính năng trên nhánh main
 
-Mã nguồn tích hợp các thay đổi của Magic V2Ray v7.0, gồm hỗ trợ Android 17 và trang bộ nhớ 16 KB, định tuyến Xray theo UID riêng, điều khoản sử dụng và WebUI từ xa có đăng nhập. Có thể bật WebUI trong **Cài đặt → Mở WebUI qua mạng**. Tính năng dùng HTTP và tắt theo mặc định. [Điều khoản sử dụng](TERM.md)
+Mã nguồn tích hợp các thay đổi của Magic V2Ray v8.1.1, gồm hỗ trợ Android 17 và trang bộ nhớ 16 KB, định tuyến Xray theo UID riêng, điều khoản sử dụng và WebUI từ xa có đăng nhập. Có thể bật WebUI trong **Cài đặt → Mở WebUI qua mạng**. Tính năng dùng HTTP và tắt theo mặc định. [Điều khoản sử dụng](TERM.md)
 
 - **Giao diện Neon Lime** có thanh điều hướng dưới để mở nhanh Trang chủ, Định tuyến, Lưu lượng và Phát Wi-Fi.
 - **Quản lý node và link sub** theo nhóm. Bạn có thể nhập cấu hình, tải lại sub và xem dung lượng nhà cung cấp báo.

@@ -84,6 +84,60 @@ GC V2Ray is distributed as a standalone Android application (`.apk`), which also
 
 ---
 
+## Windows & Linux (experimental)
+
+GC V2Ray also has an experimental desktop version with the same WebUI.
+
+### Windows
+
+Requires 64-bit Windows, Administrator rights and the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). Xray and `wintun.dll` are included in the installer.
+
+1. Download the installer:
+   - Stable: [GitHub Releases](https://github.com/lemanhquyen20004/GC-V2RAY/releases) (`GC-V2Ray-*-windows-x64-setup.exe`)
+2. Open **GC V2Ray**, add a node or subscription and start it. Closing the window keeps the app in the tray; the tray menu has **Start/Stop**, **Start with Windows** and **Exit**.
+
+To uninstall, use **Settings → Apps**. Your data in `%APPDATA%\magic_v2ray` is kept unless you choose to delete it.
+
+### Linux
+
+Requires an x86_64 or arm64 machine with systemd, `/dev/net/tun`, root access, `ip`, `curl` and `tar` (plus `openssl` for `--tls`).
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/lemanhquyen20004/GC-V2RAY/main/install.sh -o install.sh
+sudo sh install.sh install --local
+```
+
+The installer runs GC V2Ray as a service and prints the panel addresses, the user `admin` and a random password (**shown only once**). Open an address in your browser and sign in.
+
+> [!WARNING]
+> By default the panel listens on all interfaces over plain HTTP, so the password is sent unencrypted. On a server or an untrusted network, use `--tls`, `--local` or a VPN.
+
+Install options (they can be combined). Without `--port` a random port is chosen; open it in your firewall or cloud provider if needed.
+
+```sh
+# HTTPS with a self-signed certificate (the browser warns once)
+sudo sh install.sh install --tls
+# local access only
+sudo sh install.sh install --local
+ssh -L PORT:127.0.0.1:PORT user@SERVER   # for a remote server, run on your own computer
+# fixed port
+sudo sh install.sh install --tls --port 8443
+```
+
+Manage the installation:
+
+```sh
+sudo mv2 status           # status and panel addresses
+mv2 help                  # list all commands
+sudo mv2 reset-password   # custom user name and password
+sudo mv2 update           # update
+sudo mv2 uninstall        # remove (data stays in /etc/gcv2ray)
+```
+
+**Not available on desktop:** per-device traffic limits, hotspot setup, mobile network tools, importing a local geo file, and running as a Windows service.
+
+---
+
 ## API & Integration
 
 Everything for websites, VPN sellers and other apps that integrate with GC V2Ray (deep links, connect / disconnect, node access, temporary settings) is documented in [API.md](API.md):
