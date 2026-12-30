@@ -4,10 +4,10 @@
 // (MainActivity.onBackPressed -> WebView.goBack) first closes the top-most modal, then walks back
 // through the tabs visited, and only when nothing is left does the app go to the background.
 //
-// `entries` mirrors the history entries above the base page, one to one. Entries are added by
-// switchTab() / a modal becoming visible, and removed by the popstate they cause (user pressed
-// Back) or by us calling history.back() when the page closed the modal itself (`suppress` makes
-// that popstate a no-op).
+// `entries` is what the history above the base page should look like. The real history is brought
+// in line by sync(), one step at a time: history.go() is asynchronous, and a pushState() made while
+// it is still in flight gets undone by it, after which a later back leaves the WebUI altogether
+// (e.g. menu -> "Edit" closes one overlay and opens another in the same turn).
 (function () {
     'use strict';
     if (!window.history || typeof history.pushState !== 'function') return;
@@ -16,7 +16,7 @@
     // temporary state is reset, ...). Anything else visible gets display:none as a last resort.
     var CLOSE_FN = {
         'tab-menu': 'closeTabMenu',
-        'edit-node-modal': 'closeEditNodeModal',
+        'edit-node-modal': 'backEditNodeModal',
         'proxy-chain-modal': 'closeProxyChainModal',
         'import-routing-modal': 'closeImportRoutingModal',
         'routing-rule-modal': 'closeRoutingRuleModal',
@@ -43,8 +43,10 @@
     };
     var OVERLAYS = Object.keys(CLOSE_FN).concat(Object.keys(CLOSE_BTN));   // loading-overlay is never dismissible
 
-    var entries = [];          // [{kind:'tab'|'modal', id, dead}]
-    var suppress = 0;          // popstates caused by our own history.back()
+    var entries = [];          // [{kind:'tab'|'modal', id}]
+    var depth = 0;             // history entries really above the base page
+    var traveling = false;     // our own history.go() has not landed yet
+    var scheduled = false;
     var currentTab = null;
 
     function activeTab() {
@@ -56,23 +58,41 @@
         return !!el && getComputedStyle(el).display !== 'none';
     }
 
-    function push(kind, id) {
-        entries.push({ kind: kind, id: id, dead: false });
+    // Deferred, so that everything one click opens and closes is seen together.
+    function schedule() {
+        if (scheduled) return;
+        scheduled = true;
+        setTimeout(sync, 0);
+    }
+
+    function sync() {
+        scheduled = false;
+        if (traveling) return;              // popstate calls us again
         try {
-            history.pushState({ mv: entries.length }, '');
+            if (depth > entries.length) {
+                traveling = true;
+                history.go(entries.length - depth);
+                return;
+            }
+            while (depth < entries.length) {
+                history.pushState({ mv: depth + 1 }, '');
+                depth++;
+            }
         } catch (e) {
-            entries.pop();
+            traveling = false;
         }
     }
 
-    function dropTop() {
-        entries.pop();
-        suppress++;
-        try {
-            history.back();
-        } catch (e) {
-            suppress--;
+    function push(kind, id) {
+        entries.push({ kind: kind, id: id });
+        schedule();
+    }
+
+    function find(id) {
+        for (var i = entries.length - 1; i >= 0; i--) {
+            if (entries[i].kind === 'modal' && entries[i].id === id) return i;
         }
+        return -1;
     }
 
     function dismiss(id) {
@@ -80,7 +100,11 @@
         if (!isShown(el)) return;
         try {
             var fn = CLOSE_FN[id] && window[CLOSE_FN[id]];
-            if (typeof fn === 'function') { fn(); }
+            if (typeof fn === 'function') {
+                // 'stay': the page keeps the modal open (e.g. an unsaved-changes prompt). Its entry is gone now;
+                // the page calls mvKeepModal() if it ends up staying open.
+                if (fn() === 'stay') return;
+            }
             else if (CLOSE_BTN[id]) {
                 var b = document.getElementById(CLOSE_BTN[id]);
                 if (b) b.click();
@@ -110,15 +134,12 @@
     function onOverlayChange(el) {
         var id = el.id;
         var shown = isShown(el);
-        var live = -1;
-        for (var i = entries.length - 1; i >= 0; i--) {
-            if (entries[i].kind === 'modal' && entries[i].id === id && !entries[i].dead) { live = i; break; }
-        }
+        var live = find(id);
         if (shown && live < 0) {
             push('modal', id);
-        } else if (!shown && live >= 0) {
-            if (live === entries.length - 1) dropTop();     // closed by the page: take our entry back
-            else entries[live].dead = true;                 // something was pushed above it; skip it later
+        } else if (!shown && live >= 0) {       // closed by the page: take our entry back
+            entries.splice(live, 1);
+            schedule();
         }
     }
 
@@ -139,13 +160,12 @@
 
     // ---- Back --------------------------------------------------------------------------------
 
-    window.addEventListener('popstate', function () {
-        if (suppress > 0) { suppress--; return; }
+    // The user (or other code) stepped back one entry.
+    function goneBack() {
         var e = entries.pop();
         if (!e) return;
-        if (e.dead) { dropDead(); return; }
         if (e.kind === 'modal') {
-            dismiss(e.id);                                    // the observer finds no live entry: no-op
+            dismiss(e.id);                                    // the observer finds no entry: no-op
         } else {
             // back to the tab below this entry (the base page is the dashboard)
             var prev = 'tab-dashboard';
@@ -155,13 +175,22 @@
             currentTab = prev;
             rawSwitchTab(prev);
         }
-        dropDead();
+    }
+
+    window.addEventListener('popstate', function () {
+        depth = (history.state && history.state.mv) || 0;
+        if (traveling) {
+            traveling = false;
+        } else {
+            while (entries.length > depth) goneBack();
+        }
+        schedule();
     });
 
-    // A dead entry (modal already closed) at the top is only a stale history step: step over it.
-    function dropDead() {
-        while (entries.length && entries[entries.length - 1].dead) dropTop();
-    }
+    // Re-adds the history entry of a modal that stayed open after Back (nothing to do if it closed).
+    window.mvKeepModal = function (id) {
+        if (isShown(document.getElementById(id)) && find(id) < 0) push('modal', id);
+    };
 
     function init() {
         currentTab = activeTab();

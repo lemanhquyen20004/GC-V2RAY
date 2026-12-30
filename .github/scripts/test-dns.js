@@ -130,3 +130,35 @@ vm.runInContext(`
     assert.equal(_resolveRouteNode({subscriptionId:'right',nodeId:b.id}).node, b);
     assert.equal(_resolveRouteNode({subscriptionId:'left',nodeId:b.id}), null);
 `, ui);
+vm.runInContext(`
+    const outboundFor = uri => JSON.parse(convert_uri_to_xray_json(uri,
+        {...advSettings, mux:true, mux_connections:5})).outbounds[0];
+    const hyLink = 'hy2://user:p%40ss@host.example:4443';
+    const hyDetails = getFullNodeDetails(parseProxyUri(hyLink));
+    assert.equal(hyDetails.uuid, 'user:p@ss');
+    for (const uri of [hyLink, serializeNodeDetailsToUri(hyDetails, 'hysteria2'),
+                       convert_outbound_to_uri(outboundFor(hyLink))]) {
+        assert.equal(outboundFor(uri).streamSettings.hysteriaSettings.auth, 'user:p@ss');
+    }
+    for (const uri of ['socks://user:pass@host.example:1080', 'http://user:pass@host.example:1080',
+                       'ss://' + btoa('aes-128-gcm:pass') + '@host.example:1080']) {
+        const out = outboundFor(uri);
+        assert.equal(out.settings.address, 'host.example');
+        assert.equal(out.settings.port, 1080);
+        assert.equal(out.settings.servers, undefined);
+        assert.equal(out.settings.multiplex, undefined);
+        assert.equal(out.mux, undefined);
+        assert.deepEqual(outboundFor(convert_outbound_to_uri(out)).settings, out.settings);
+    }
+    const id = '00000000-0000-4000-8000-000000000001';
+    const vl = 'vless://' + id + '@host.example:443?security=tls';
+    const vmLink = 'vmess://' + btoa(JSON.stringify({id,add:'host.example',port:443,net:'tcp'}));
+    for (const uri of [vl, vmLink]) {
+        const out = outboundFor(uri);
+        assert.equal(out.mux, undefined);
+        assert.equal(out.settings.multiplex.maxInnerConns, 5);
+    }
+    const vision = outboundFor(vl + '&flow=xtls-rprx-vision').settings.multiplex;
+    assert.equal(vision.maxInnerConns, undefined);
+    assert.equal(vision.xudpMaxInnerConns, 5);
+`, ui);

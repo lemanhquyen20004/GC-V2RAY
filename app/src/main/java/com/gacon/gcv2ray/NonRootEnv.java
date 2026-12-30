@@ -626,7 +626,7 @@ final class NonRootEnv {
             JSONObject mainOut = new JSONObject();
             mainOut.put("tag", "main");
             mainOut.put("protocol", "socks");
-            mainOut.put("settings", new JSONObject().put("servers", new JSONArray().put(server)));
+            mainOut.put("settings", server);
             cfg.put("outbounds", new JSONArray().put(mainOut));
 
             JSONArray rules = new JSONArray();
