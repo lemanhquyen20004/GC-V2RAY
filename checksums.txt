@@ -1,0 +1,9 @@
+cc0bbee3d14e30b5d2343d4b3d4cbc208e872f660ef5a1de6761a2d64d5ef9cd  dist/GC-V2Ray-linux-amd64.tar.gz
+0520f6f398a0c18f719fbd51121e4270bac5fd86d2921dcd434604bfd903e4cc  dist/GC-V2Ray-linux-amd64.tar.gz.sha256
+e28884b24cd3c7398574af7028cc83e328df259560c1df68d9475b09fe467d0a  dist/GC-V2Ray-linux-arm64.tar.gz
+e65f90d555c54a2ea7bc22db00c22a84a583de087de574d3c60e10942c744b9e  dist/GC-V2Ray-linux-arm64.tar.gz.sha256
+5aef53ea48c28a55a7740ba2721866ea5045c7ea11dee8d6bf9718acc8d67147  dist/GC-V2Ray-v1.12.1-arm64-v8a.apk
+d25fecc4ca36970b2cd67be24f3e4c0edcc7140bb63eebbb5da0eb8af0903907  dist/GC-V2Ray-v1.12.1-universal.apk
+208045ac6da86027bbaa9ead949e012a5fb6325b2dfaed85df590bf33e7e6e36  dist/GC-V2Ray-v1.12.1-windows-x64-setup.exe
+70e4916ae5475eeebb4acb3aeea52c38978bf796b7a289a7abbcff975e6fc6db  dist/install.sh
+fc3d71201188a55a075dd447e80e90393d30111c25bfb2beefacf6288b7e3a2a  update.json
