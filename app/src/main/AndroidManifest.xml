@@ -20,6 +20,9 @@
     <!-- In-app update: install the downloaded APK through PackageInstaller (ApkInstaller). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- Only Android 8 and 9 need permission to save a verified APK in Downloads. -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
+
     <application
         android:allowBackup="false"
         android:extractNativeLibs="true"
