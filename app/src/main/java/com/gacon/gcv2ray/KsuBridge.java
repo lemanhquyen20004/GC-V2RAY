@@ -735,12 +735,13 @@ final class KsuBridge {
     }
 
     /**
-     * Downloads the announced update into the app cache and installs it, no browser. The address comes from the
+     * Downloads, verifies and installs the announced update, no browser. The address comes from the
      * last update check (UpdateChecker), never from the page. Progress: window.mvApkInstall(json), see ApkInstaller.
      */
     @JavascriptInterface
     public void installUpdate() {
-        ApkInstaller.start(ctx.getApplicationContext());
+        if (activity instanceof MainActivity) MAIN.post(((MainActivity) activity)::startUpdate);
+        else ApkInstaller.start(ctx.getApplicationContext());
     }
 
     @JavascriptInterface

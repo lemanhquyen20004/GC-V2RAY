@@ -424,13 +424,17 @@ static void routes_sync(void)
 {
     rt_t cur[MAX_RT];
     int n = collect_routes(cur, MAX_RT);
-    if (n == g_nrt && !memcmp(cur, g_rt, (size_t)n * sizeof *cur)) return;
-    nl_route_flush_table(AF_INET, REPLY_TABLE);
-    nl_route_flush_table(AF_INET6, REPLY_TABLE);
+    bool changed = n != g_nrt || memcmp(cur, g_rt, (size_t)n * sizeof *cur) != 0;
+    if (changed) {
+        nl_route_flush_table(AF_INET, REPLY_TABLE);
+        nl_route_flush_table(AF_INET6, REPLY_TABLE);
+    }
+    /* A link flap can drop routes while keeping the same addresses and rules. Replace without flushing. */
     for (int i = 0; i < n; i++) {
         int rc = nl_route_add_net(cur[i].fam, REPLY_TABLE, cur[i].dev, cur[i].addr, cur[i].plen);
         if (rc < 0) log_msg("tether: reply route on %s failed: %s", cur[i].dev, strerror(-rc));
     }
+    if (!changed) return;
     memset(g_rt, 0, sizeof g_rt);
     memcpy(g_rt, cur, (size_t)n * sizeof *cur);
     g_nrt = n;

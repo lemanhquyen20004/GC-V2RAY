@@ -844,9 +844,27 @@ public class MainActivity extends Activity {
         super.onPause();
     }
 
+    private static final int REQUEST_DOWNLOADS = 38;
+    private boolean askedDownloads;
+
+    void startUpdate() {
+        String permission = android.Manifest.permission.WRITE_EXTERNAL_STORAGE;
+        if (android.os.Build.VERSION.SDK_INT < 29 && !askedDownloads
+                && checkSelfPermission(permission) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            askedDownloads = true;
+            requestPermissions(new String[]{permission}, REQUEST_DOWNLOADS);
+            return;
+        }
+        ApkInstaller.start(this);
+    }
+
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQUEST_DOWNLOADS) {
+            ApkInstaller.start(this);  // A refusal only skips the public copy.
+            return;
+        }
         if (!askLocalNetworkOnce()) BatteryOpt.askOnce(this);
     }
 

@@ -443,18 +443,22 @@ static void tp_mark_rule(int fam, bool on)
     }
 }
 
-static void tp_reply_sync(const tp_dyn_t *d)
+static void tp_reply_sync(const tp_dyn_t *d, bool changed)
 {
-    nl_route_flush_table(AF_INET, TP_REPLY_TABLE);
-    nl_route_flush_table(AF_INET6, TP_REPLY_TABLE);
+    if (changed) {
+        nl_route_flush_table(AF_INET, TP_REPLY_TABLE);
+        nl_route_flush_table(AF_INET6, TP_REPLY_TABLE);
+    }
+    /* Link/address loss removes routes even if the next snapshot has the same subnet. */
     bool have4 = false, have6 = false;
     for (int i = 0; i < d->nrt; i++) {
-        if (d->rt[i].fam == AF_INET6 && !g_tp_ipv6) continue;
+        if (d->rt[i].fam == AF_INET6 && !g_tp_have6) continue;  /* DNS can still use IPv6. */
         if (nl_route_add_net(d->rt[i].fam, TP_REPLY_TABLE, d->rt[i].dev, d->rt[i].net, d->rt[i].plen) == 0) {
             if (d->rt[i].fam == AF_INET) have4 = true;
             else have6 = true;
         }
     }
+    if (!changed) return;  /* Keep working rules in place. */
     for (int f = 0; f < 2; f++) {
         int fam = f ? AF_INET6 : AF_INET;
         bool want = f ? have6 : have4;
@@ -770,7 +774,7 @@ static void refresh_dynamic_locked(void)
             if (rc < 0) log_msg("tproxy: v6 dynamic sync failed: %s", strerror(-rc));
         }
     }
-    if (g_tp_tether && rt_changed) tp_reply_sync(&cur);
+    if (g_tp_tether) tp_reply_sync(&cur, rt_changed);
     if (hs_changed && g_tp_icmp) {
         for (int i = 0; i < g_dyn.nhs; i++) fake_icmp_hs_iface(g_dyn.hs[i], g_tp_ipv6, false);
         for (int i = 0; i < cur.nhs; i++) fake_icmp_hs_iface(cur.hs[i], g_tp_ipv6, true);
@@ -919,7 +923,7 @@ int tproxy_apply(int port, const tp_policy *p)
         if (rc < 0) log_msg("tproxy: v6 filter commit failed: %s", strerror(-rc));
     }
 
-    if (p->tether) tp_reply_sync(&g_dyn);
+    if (p->tether) tp_reply_sync(&g_dyn, true);
     g_tp_active = true;
     log_msg("tproxy: applied on port %d (v4 rev%d, v6 %s, local v4=%d v6=%d, hotspot=%d)",
             port, rev4, dns6_ok ? (p->ipv6 ? "enabled" : "dns-only") : "off",

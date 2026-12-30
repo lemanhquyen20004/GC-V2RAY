@@ -1,6 +1,6 @@
 // "Updates" (App settings): auto update check switch, manual check, and the Dashboard banner.
 // The network request is made by the host (ksu.checkUpdate, see UpdateChecker.java): the WebView itself has
-// no network access. The update itself is downloaded into the app cache and installed by the host
+// no network access. The host verifies the APK, saves a copy to Downloads and installs the private copy
 // (ksu.installUpdate, see ApkInstaller.java); progress comes back in window.mvApkInstall. Without
 // installUpdate (older host) the APK link is opened in the browser through ksu.openUrl.
 (function () {

@@ -1,6 +1,8 @@
 package com.gacon.gcv2ray;
 
 import android.app.PendingIntent;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
@@ -10,6 +12,8 @@ import android.content.pm.Signature;
 import android.content.pm.SigningInfo;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Environment;
+import android.provider.MediaStore;
 import android.provider.Settings;
 
 import org.json.JSONException;
@@ -24,13 +28,14 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.Proxy;
 import java.net.URL;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
 /**
- * In-app update: downloads the new APK into the app cache (cacheDir/updates/update.apk) and installs it with
+ * In-app update: saves verified APKs in Downloads and installs the private, verified file with
  * {@link PackageInstaller}, without opening a browser. The download goes through the engine's SOCKS inbound while
  * the proxy runs ({@link LocalProxy}) and falls back to a direct connection.
  *
@@ -159,6 +164,7 @@ final class ApkInstaller {
                         emit("verifying", 100, apk.length(), apk.length(), null, null);
                         String bad = verify(app, apk, expectedCode);
                         if (bad == null) {
+                            if (!cancelled) saveToDownloads(app, apk, expectedCode);
                             ok = true;
                             break outer;
                         }
@@ -242,6 +248,49 @@ final class ApkInstaller {
             }
         }
         return out;
+    }
+
+    /** Only export verified downloads. Never install from a file another app could replace. */
+    private static void saveToDownloads(Context app, File apk, long code) {
+        String name = "GC-V2Ray-" + code + ".apk";
+        try {
+            if (Build.VERSION.SDK_INT < 29) {
+                if (app.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                        != PackageManager.PERMISSION_GRANTED) return;
+                File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                Files.createDirectories(dir.toPath());
+                File part = File.createTempFile("gcv2ray-", ".part", dir);
+                try {
+                    Files.copy(apk.toPath(), part.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    Files.move(part.toPath(), new File(dir, name).toPath());
+                } finally {
+                    part.delete();
+                }
+                return;
+            }
+            ContentResolver resolver = app.getContentResolver();
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.Downloads.DISPLAY_NAME, name);
+            values.put(MediaStore.Downloads.MIME_TYPE, "application/vnd.android.package-archive");
+            values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+            values.put(MediaStore.Downloads.IS_PENDING, 1);
+            Uri uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+            if (uri == null) return;
+            boolean published = false;
+            try {
+                try (OutputStream out = resolver.openOutputStream(uri)) {
+                    if (out == null) return;
+                    Files.copy(apk.toPath(), out);
+                }
+                values.clear();
+                values.put(MediaStore.Downloads.IS_PENDING, 0);
+                published = resolver.update(uri, values, null, null) == 1;
+            } finally {
+                if (!published) resolver.delete(uri, null, null);
+            }
+        } catch (IOException | RuntimeException e) {
+            android.util.Log.w("GC-V2Ray", "Cannot save update in Downloads, using private copy", e);
+        }
     }
 
     // ------------------------------------------------------------------ verify
